@@ -23,10 +23,9 @@ Open http://localhost:3000. Update `.env.local` first. The production build comm
 ## Spotify setup
 
 1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
-2. Add the redirect URI exactly as `http://localhost:3000` for local development. For production, add the exact Vercel URL (for example `https://your-project.vercel.app`).
+2. Add the redirect URI exactly as `https://my-esp32-spotify-deck.vercel.app` for production. For local development, also add `http://localhost:3000`.
 3. Copy the Client ID to `NEXT_PUBLIC_SPOTIFY_CLIENT_ID`.
-4. Set `NEXT_PUBLIC_SPOTIFY_REDIRECT_URI` to the same URI used for the current deployment.
-5. Sign in from the dashboard. Authorization Code with PKCE uses a random verifier and validated state; no Spotify client secret is used.
+4. Sign in from the dashboard. Authorization Code with PKCE uses a random verifier and validated state; no Spotify client secret is used. The app uses the fixed production callback on that Vercel domain and the current origin for local development.
 
 The requested playback read and modify scopes are requested during login. Refresh tokens are held in memory and refreshed when supported; refreshing the page requires signing in again. Spotify may return no active device, restrict playback operations to Premium accounts, or rate-limit requests. Open Spotify on a device and select it as the active Spotify Connect device.
 
@@ -52,7 +51,6 @@ Copy `.env.example` to `.env.local` and fill in:
 | Variable | Purpose |
 | --- | --- |
 | `NEXT_PUBLIC_SPOTIFY_CLIENT_ID` | Spotify app Client ID (public identifier) |
-| `NEXT_PUBLIC_SPOTIFY_REDIRECT_URI` | Exact OAuth callback URI; this app returns to its root URL |
 | `NEXT_PUBLIC_MQTT_HOST` | EMQX host, default `r10120a.ala.asia-southeast1.emqxsl.com` |
 | `NEXT_PUBLIC_MQTT_PORT` | WSS port, normally `8084` |
 | `NEXT_PUBLIC_MQTT_PATH` | WSS path confirmed in EMQX (often `/mqtt`) |
