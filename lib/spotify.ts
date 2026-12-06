@@ -9,21 +9,33 @@ export async function spotifyRequest(
   tokens: Tokens,
   method = "GET",
   body?: unknown,
-): Promise<{ data: any; tokens: Tokens }> {
+): Promise<{ data: any; tokens: Tokens; status: number }> {
   let current = tokens;
   if (current.expires_at < Date.now() + 30_000 && current.refresh_token) {
     const { refreshTokens } = await import("@/lib/spotify-auth");
     current = await refreshTokens(current.refresh_token);
   }
 
-  const send = () => fetch(`https://api.spotify.com/v1${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${current.access_token}`,
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const requestUrl = `https://api.spotify.com/v1${path}`;
+  const send = async () => {
+    const response = await fetch(requestUrl, {
+      method,
+      headers: {
+        Authorization: `Bearer ${current.access_token}`,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (path.startsWith("/me/library") || path === "/me/player/currently-playing" || path === "/me" || path === "/me") {
+      console.info("[Spotify API]", {
+        method,
+        url: requestUrl,
+        authorization: current.access_token ? "Bearer present" : "missing",
+        status: response.status,
+      });
+    }
+    return response;
+  };
 
   let response = await send();
   if (response.status === 401 && current.refresh_token) {
@@ -31,7 +43,7 @@ export async function spotifyRequest(
     current = await refreshTokens(current.refresh_token);
     response = await send();
   }
-  if (response.status === 204) return { data: null, tokens: current };
+  if (response.status === 204) return { data: null, tokens: current, status: response.status };
   if (!response.ok) {
     let detail = "";
     try {
@@ -51,7 +63,7 @@ export async function spotifyRequest(
     const suffix = detail ? ` Spotify: ${detail}` : "";
     if (response.status === 401) throw new Error(`Spotify authorization expired. Sign in again.${suffix}`);
     if (response.status === 403) {
-      if (path.startsWith("/me/library") || path === "/me/player/currently-playing") {
+      if (path.startsWith("/me/library") || path === "/me/player/currently-playing" || path === "/me") {
         throw new Error(`Spotify authorization required. Sign out and reconnect to grant the required Spotify permissions.${suffix}`);
       }
       throw new Error(`Spotify denied this playback command. Check Premium eligibility and account permissions.${suffix}`);
@@ -61,14 +73,42 @@ export async function spotifyRequest(
     throw new Error(`Spotify request failed (${response.status}).${suffix}`);
   }
   const responseText = await response.text();
-  if (!responseText) return { data: null, tokens: current };
+  if (!responseText) return { data: null, tokens: current, status: response.status };
   try {
-    return { data: JSON.parse(responseText), tokens: current };
+    return { data: JSON.parse(responseText), tokens: current, status: response.status };
   } catch {
     // Successful playback endpoints can return an empty or non-JSON body.
     // Never surface raw response text: an upstream response could contain credentials.
-    return { data: null, tokens: current };
+    return { data: null, tokens: current, status: response.status };
   }
+}
+
+export async function toggleSavedTrack(
+  trackId: string,
+  tokens: Tokens,
+): Promise<{ tokens: Tokens; isSaved: boolean }> {
+  if (!/^[A-Za-z0-9]{22}$/.test(trackId)) throw new Error("Spotify returned an invalid track ID.");
+  const uri = `spotify:track:${trackId}`;
+  const encodedUri = encodeURIComponent(uri);
+  const checked = await spotifyRequest(`/me/library/contains?uris=${encodedUri}`, tokens);
+  if (checked.status !== 200 || !Array.isArray(checked.data) || typeof checked.data[0] !== "boolean") {
+    throw new Error(`Could not verify Liked Songs (HTTP ${checked.status}).`);
+  }
+
+  const expected = !checked.data[0];
+  const saved = await spotifyRequest(`/me/library?uris=${encodedUri}`, checked.tokens, expected ? "PUT" : "DELETE");
+  if (saved.status !== 200) {
+    throw new Error(`Spotify did not confirm the ${expected ? "save" : "removal"} (HTTP ${saved.status}).`);
+  }
+
+  const verified = await spotifyRequest(`/me/library/contains?uris=${encodedUri}`, saved.tokens);
+  if (verified.status !== 200 || !Array.isArray(verified.data) || typeof verified.data[0] !== "boolean") {
+    throw new Error(`Spotify changed the library but verification failed (HTTP ${verified.status}).`);
+  }
+  if (verified.data[0] !== expected) {
+    throw new Error(`Spotify returned HTTP 200, but Liked Songs still reports the track as ${verified.data[0] ? "saved" : "not saved"}.`);
+  }
+  return { tokens: verified.tokens, isSaved: verified.data[0] };
 }
 
 export function parsePlayback(data: any): Track {
