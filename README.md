@@ -1,0 +1,123 @@
+# Spotify Deck Pro
+
+A Next.js dashboard that controls Spotify and exchanges playback state, button events, and configuration with ESP32 device `001` over EMQX Cloud MQTT/WSS. Spotify access tokens are kept in memory for the browser session; no client secret or administrator MQTT credential belongs in this app.
+
+## Requirements
+
+- Node.js 20 or newer and npm
+- Spotify account (Spotify Premium is required for playback control)
+- Spotify Developer app
+- EMQX Cloud deployment with secure WebSocket listener and restricted MQTT user
+- ESP32-S3 Mini firmware configured for the topics below
+
+## Install and run
+
+```bash
+npm install
+Copy-Item .env.example .env.local
+npm run dev
+```
+
+Open http://localhost:3000. Update `.env.local` first. The production build command is `npm run build`; start a built app with `npm start`.
+
+## Spotify setup
+
+1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
+2. Add the redirect URI exactly as `http://localhost:3000` for local development. For production, add the exact Vercel URL (for example `https://your-project.vercel.app`).
+3. Copy the Client ID to `NEXT_PUBLIC_SPOTIFY_CLIENT_ID`.
+4. Set `NEXT_PUBLIC_SPOTIFY_REDIRECT_URI` to the same URI used for the current deployment.
+5. Sign in from the dashboard. Authorization Code with PKCE uses a random verifier and validated state; no Spotify client secret is used.
+
+The requested playback read and modify scopes are requested during login. Refresh tokens are held in memory and refreshed when supported; refreshing the page requires signing in again. Spotify may return no active device, restrict playback operations to Premium accounts, or rate-limit requests. Open Spotify on a device and select it as the active Spotify Connect device.
+
+## EMQX setup
+
+Create a deployment in EMQX Cloud and enable its WSS listener (port `8084`). The browser URL is `wss://<host>:8084/<path>`. The common EMQX path is `/mqtt`, but check your deployment's listener settings and set `NEXT_PUBLIC_MQTT_PATH` to the configured path. A bad path or disabled WSS listener prevents connection.
+
+Create separate users and credentials for browser and ESP32. The browser password is necessarily visible in downloaded browser code, so use a dedicated low-privilege account. Never use the EMQX administrator account. Apply ACLs equivalent to:
+
+| Client | Allow | Topics |
+| --- | --- | --- |
+| Browser | Subscribe | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
+| Browser | Publish | `spotifydeck/001/control`, `spotifydeck/001/nowplaying`, `spotifydeck/001/config` |
+| ESP32 | Subscribe | `spotifydeck/001/control`, `spotifydeck/001/nowplaying`, `spotifydeck/001/config` |
+| ESP32 | Publish | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
+
+Deny other topics. MQTT account ACLs and WSS listener configuration are managed in EMQX; the app does not create broker users or permissions.
+
+## Environment variables
+
+Copy `.env.example` to `.env.local` and fill in:
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_SPOTIFY_CLIENT_ID` | Spotify app Client ID (public identifier) |
+| `NEXT_PUBLIC_SPOTIFY_REDIRECT_URI` | Exact OAuth callback URI; this app returns to its root URL |
+| `NEXT_PUBLIC_MQTT_HOST` | EMQX host, default `r10120a.ala.asia-southeast1.emqxsl.com` |
+| `NEXT_PUBLIC_MQTT_PORT` | WSS port, normally `8084` |
+| `NEXT_PUBLIC_MQTT_PATH` | WSS path confirmed in EMQX (often `/mqtt`) |
+| `NEXT_PUBLIC_MQTT_USERNAME` | Dedicated restricted browser MQTT user |
+| `NEXT_PUBLIC_MQTT_PASSWORD` | Password for that restricted browser account |
+| `LYRICS_PROVIDER_API_KEY` | Reserved for a server-side lyrics provider adapter; no provider is bundled |
+
+`NEXT_PUBLIC_*` values are shipped to the browser. Do not put secrets or privileged credentials in them. The lyrics key is not currently consumed: configure a permitted provider implementation in `lib/lyrics.ts` before adding a server endpoint. Without it, the dashboard says “Lyrics unavailable.” Spotify's standard Web API does not provide synchronized lyrics.
+
+## MQTT protocol
+
+Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
+
+- Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
+- Browser publishes playback state at a one-second progress tick to `spotifydeck/001/nowplaying`, and publishes mapping changes to `spotifydeck/001/config`.
+- ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Valid actions: `previous`, `play_pause`, `next`, `volume_up`, `volume_down`, `shuffle`, `repeat`.
+- ESP32 should periodically publish a status object such as `{"device":"001","online":true,"wifi":true,"timestamp":123456}` to `spotifydeck/001/status`.
+- Browser mapping payload: `{"device":"001","mapping":{"1":"previous","2":"play_pause","3":"next","4":"volume_up"}}`.
+- Now-playing payload: `{"device":"001","title":"…","artist":"…","album":"…","playing":true,"progress_ms":45000,"duration_ms":200000,"volume":70,"artwork_url":"https://…","lyrics":[]}`.
+
+The browser rejects malformed button events and wrong device IDs, and suppresses repeated event IDs (or repeated timestamp/action pairs). Button timestamps should be unique and preferably milliseconds since epoch. The browser owns the MQTT subscription; Vercel serverless functions do not hold persistent subscriptions. Use an external always-on service if server-side MQTT handling is needed later.
+
+## Test Spotify and MQTT
+
+1. Start the app and choose **Connect Spotify**. Confirm the Spotify consent screen and return to the dashboard. Start playback in Spotify and verify the track, artwork, progress, and device appear.
+2. Use playback controls and verify Spotify responds. If playback cannot start, open Spotify on a device and make it active.
+3. In EMQX's WebSocket/MQTT client tool, connect using the browser user. Subscribe to the permitted topics and verify `nowplaying` payloads arrive. Publish a valid button event to `spotifydeck/001/buttons` and check the dashboard's last event and Spotify action.
+4. Publish a status heartbeat to `spotifydeck/001/status`; the device indicator should turn online. Change one mapping in the dashboard, then inspect the retained config message or have the ESP32 subscribe and apply it.
+5. Test malformed payloads, wrong device IDs, reconnect behavior, and denied topics using the appropriately restricted users.
+
+## ESP32 connection notes
+
+Connect the ESP32 to the same EMQX deployment using MQTT over TLS/WSS-compatible transport supported by the firmware's network stack (typically MQTT over TLS/TCP on port 8883, rather than browser WebSocket). Validate the broker certificate; do not disable TLS verification. Use only the ESP32 account and the device ACL above. Subscribe to control, nowplaying, and config; publish button and periodic status JSON. Apply mappings by button number. For display sync, use `progress_ms`, `playing`, `duration_ms`, and artwork URL; lyric lines are an empty array until a provider is configured.
+
+## GitHub upload
+
+Create an empty GitHub repository, then from this project directory:
+
+```bash
+git init
+git add .
+git commit -m "Build Spotify Deck Pro companion"
+git branch -M main
+git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
+git push -u origin main
+```
+
+Do not add `.env.local` or credentials to Git. `.gitignore` excludes environment files.
+
+## Vercel deployment
+
+1. Import the GitHub repository into Vercel.
+2. Add all required `NEXT_PUBLIC_*` Spotify and MQTT variables in Project Settings → Environment Variables. Use the production Spotify redirect URL, add that same URL in Spotify Dashboard, and redeploy after changing variables.
+3. Set the MQTT WSS path and restricted browser credentials for the production broker account.
+4. Deploy. Open the Vercel URL and connect Spotify.
+
+Vercel hosts the web app; Spotify API requests and MQTT WSS communication run from the user's browser. Do not put admin keys in Vercel variables exposed through `NEXT_PUBLIC_`.
+
+## Troubleshooting
+
+- **OAuth redirect mismatch:** the redirect URI in Spotify, `.env.local`/Vercel, and the browser URL must match exactly.
+- **MQTT offline / websocket error:** check host, port `8084`, WSS enablement, path, browser username/password, and ACLs. The common path `/mqtt` must be confirmed against your deployment.
+- **Dashboard connects but button events are ignored:** publish valid JSON to the exact buttons topic, use `device: "001"`, a recognized action, numeric timestamp, and a new event ID/timestamp.
+- **Device remains offline:** publish a periodic status JSON with `online: true` to the exact status topic.
+- **No active Spotify device / 404:** open Spotify and start or select playback on a Connect device.
+- **403 playback error:** playback controls require Spotify Premium in supported regions/accounts.
+- **Lyrics unavailable:** expected until a separate licensed/authorized synchronized-lyrics provider is implemented.
+- **Production settings do not change:** update Vercel environment values and redeploy.

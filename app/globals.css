@@ -1,0 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#080a09;color:#f3f6f3;font-family:Manrope,Arial,sans-serif}button,input,select{font:inherit}button{cursor:pointer}.glass{background:linear-gradient(145deg,rgba(24,29,26,.94),rgba(15,18,16,.91));border:1px solid rgba(255,255,255,.075);box-shadow:0 20px 70px rgba(0,0,0,.2)}.muted{color:#849088}.mono{font-family:'DM Mono',monospace}.green-glow{box-shadow:0 0 32px rgba(30,215,96,.2)}

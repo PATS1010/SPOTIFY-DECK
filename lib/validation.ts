@@ -1,0 +1,5 @@
+import type { ButtonAction, ButtonMapping } from "@/types/mqtt";
+const actions:ButtonAction[]=["previous","play_pause","next","volume_up","volume_down","shuffle","repeat"];
+export function isAction(value:unknown):value is ButtonAction{return typeof value==="string"&&actions.includes(value as ButtonAction)}
+export function isMapping(value:unknown):value is ButtonMapping{if(!value||typeof value!=="object")return false;const m=value as Record<string,unknown>;return ["1","2","3","4"].every(k=>isAction(m[k]))}
+export function isButtonEvent(value:unknown):value is {device:string;action:ButtonAction;timestamp:number;event_id?:string}{if(!value||typeof value!=="object")return false;const v=value as Record<string,unknown>;return v.device==="001"&&isAction(v.action)&&typeof v.timestamp==="number"&&Number.isFinite(v.timestamp)}
