@@ -31,7 +31,7 @@ The requested playback read and modify scopes are requested during login. Refres
 
 ## EMQX setup
 
-Create a deployment in EMQX Cloud and enable its WSS listener (port `8084`). The browser URL is `wss://<host>:8084/<path>`. The common EMQX path is `/mqtt`, but check your deployment's listener settings and set `NEXT_PUBLIC_MQTT_PATH` to the configured path. A bad path or disabled WSS listener prevents connection.
+Create a deployment in EMQX Cloud and enable its WSS listener. This project connects the browser to `wss://r10120a0.ala.asia-southeast1.emqxsl.com:8084/mqtt`; the ESP32 should use MQTTS on port `8883` and validate the broker certificate.
 
 Create separate users and credentials for browser and ESP32. The browser password is necessarily visible in downloaded browser code, so use a dedicated low-privilege account. Never use the EMQX administrator account. Apply ACLs equivalent to:
 
@@ -42,7 +42,7 @@ Create separate users and credentials for browser and ESP32. The browser passwor
 | ESP32 | Subscribe | `spotifydeck/001/control`, `spotifydeck/001/nowplaying`, `spotifydeck/001/config` |
 | ESP32 | Publish | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
 
-Deny other topics. MQTT account ACLs and WSS listener configuration are managed in EMQX; the app does not create broker users or permissions.
+Deny all other topics. MQTT account ACLs and listener configuration are managed in EMQX; the app does not create broker users or permissions. The browser MQTT username and password are delivered to every site visitor. Create a separate low-privilege browser user with only the ACL permissions above; never use an administrator or ESP32 credential in the browser.
 
 ## Environment variables
 
@@ -51,14 +51,13 @@ Copy `.env.example` to `.env.local` and fill in:
 | Variable | Purpose |
 | --- | --- |
 | `NEXT_PUBLIC_SPOTIFY_CLIENT_ID` | Spotify app Client ID (public identifier) |
-| `NEXT_PUBLIC_MQTT_HOST` | EMQX host, default `r10120a.ala.asia-southeast1.emqxsl.com` |
-| `NEXT_PUBLIC_MQTT_PORT` | WSS port, normally `8084` |
-| `NEXT_PUBLIC_MQTT_PATH` | WSS path confirmed in EMQX (often `/mqtt`) |
+| `NEXT_PUBLIC_MQTT_URL` | Browser WSS URL: `wss://r10120a0.ala.asia-southeast1.emqxsl.com:8084/mqtt` |
 | `NEXT_PUBLIC_MQTT_USERNAME` | Dedicated restricted browser MQTT user |
-| `NEXT_PUBLIC_MQTT_PASSWORD` | Password for that restricted browser account |
+| `NEXT_PUBLIC_MQTT_PASSWORD` | Password for the restricted browser user; visible to visitors |
+| `MQTT_PASSWORD` | Server-only; not read by this browser MQTT client |
 | `LYRICS_PROVIDER_API_KEY` | Reserved for a server-side lyrics provider adapter; no provider is bundled |
 
-`NEXT_PUBLIC_*` values are shipped to the browser. Do not put secrets or privileged credentials in them. The lyrics key is not currently consumed: configure a permitted provider implementation in `lib/lyrics.ts` before adding a server endpoint. Without it, the dashboard says “Lyrics unavailable.” Spotify's standard Web API does not provide synchronized lyrics.
+`NEXT_PUBLIC_*` values are shipped to the browser. `MQTT_PASSWORD` is not available in browser code, and this client does not read it. A direct browser-to-EMQX connection requires a browser-visible password, so `NEXT_PUBLIC_MQTT_PASSWORD` must belong to a dedicated account restricted by broker ACLs. For stronger credential secrecy, replace direct browser MQTT with an authenticated server-side MQTT gateway; do not expose an administrator password. The lyrics key is not currently consumed: configure a permitted provider implementation in `lib/lyrics.ts` before adding a server endpoint. Without it, the dashboard says “Lyrics unavailable.” Spotify's standard Web API does not provide synchronized lyrics.
 
 ## MQTT protocol
 
@@ -103,8 +102,8 @@ Do not add `.env.local` or credentials to Git. `.gitignore` excludes environment
 ## Vercel deployment
 
 1. Import the GitHub repository into Vercel.
-2. Add all required `NEXT_PUBLIC_*` Spotify and MQTT variables in Project Settings → Environment Variables. Use the production Spotify redirect URL, add that same URL in Spotify Dashboard, and redeploy after changing variables.
-3. Set the MQTT WSS path and restricted browser credentials for the production broker account.
+2. Add `NEXT_PUBLIC_SPOTIFY_CLIENT_ID`, `NEXT_PUBLIC_MQTT_URL`, `NEXT_PUBLIC_MQTT_USERNAME`, and the restricted browser user's `NEXT_PUBLIC_MQTT_PASSWORD` in Project Settings → Environment Variables. The server-only `MQTT_PASSWORD` does not authenticate the browser connection. Redeploy after changing variables.
+3. Ensure the browser user's EMQX ACLs match the topic permissions above.
 4. Deploy. Open the Vercel URL and connect Spotify.
 
 Vercel hosts the web app; Spotify API requests and MQTT WSS communication run from the user's browser. Do not put admin keys in Vercel variables exposed through `NEXT_PUBLIC_`.
