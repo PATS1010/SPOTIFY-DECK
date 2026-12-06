@@ -61,11 +61,18 @@ export async function spotifyRequest(
     throw new Error(`Spotify request failed (${response.status}).${suffix}`);
   }
   const responseText = await response.text();
-  return { data: responseText ? JSON.parse(responseText) : null, tokens: current };
+  if (!responseText) return { data: null, tokens: current };
+  try {
+    return { data: JSON.parse(responseText), tokens: current };
+  } catch {
+    // Successful playback endpoints can return an empty or non-JSON body.
+    // Never surface raw response text: an upstream response could contain credentials.
+    return { data: null, tokens: current };
+  }
 }
 
 export function parsePlayback(data: any): Track {
-  if (!data?.item) return { ...EMPTY_TRACK, device: data?.device?.name || null };
+  if (!data?.item) return { ...EMPTY_TRACK, device: data?.device?.name || null, device_id: data?.device?.id || null };
   return {
     id: data.item.type === "track" && typeof data.item.id === "string" ? data.item.id : null,
     title: data.item.name,
@@ -77,6 +84,7 @@ export function parsePlayback(data: any): Track {
     playing: !!data.is_playing,
     volume: data.device?.volume_percent ?? 50,
     device: data.device?.name || null,
+    device_id: data.device?.id || null,
     shuffle: !!data.shuffle_state,
     repeat: data.repeat_state || "off",
   };

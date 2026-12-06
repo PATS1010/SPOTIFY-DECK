@@ -1,2 +1,2 @@
-export type Track = { id:string|null; title:string; artist:string; album:string; artwork_url:string; progress_ms:number; duration_ms:number; playing:boolean; volume:number; device:string|null; shuffle:boolean; repeat:"off"|"context"|"track" };
-export const EMPTY_TRACK:Track={id:null,title:"Nothing playing",artist:"Connect to Spotify to begin",album:"",artwork_url:"",progress_ms:0,duration_ms:0,playing:false,volume:50,device:null,shuffle:false,repeat:"off"};
+export type Track = { id:string|null; title:string; artist:string; album:string; artwork_url:string; progress_ms:number; duration_ms:number; playing:boolean; volume:number; device:string|null; device_id:string|null; shuffle:boolean; repeat:"off"|"context"|"track" };
+export const EMPTY_TRACK:Track={id:null,title:"Nothing playing",artist:"Connect to Spotify to begin",album:"",artwork_url:"",progress_ms:0,duration_ms:0,playing:false,volume:50,device:null,device_id:null,shuffle:false,repeat:"off"};
