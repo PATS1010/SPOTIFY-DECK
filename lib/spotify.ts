@@ -51,8 +51,8 @@ export async function spotifyRequest(
     const suffix = detail ? ` Spotify: ${detail}` : "";
     if (response.status === 401) throw new Error(`Spotify authorization expired. Sign in again.${suffix}`);
     if (response.status === 403) {
-      if (path.startsWith("/me/library")) {
-        throw new Error(`Spotify library access was denied. Sign out and reconnect to grant user-library-read and user-library-modify.${suffix}`);
+      if (path.startsWith("/me/library") || path === "/me/player/currently-playing") {
+        throw new Error(`Spotify authorization required. Sign out and reconnect to grant the required Spotify permissions.${suffix}`);
       }
       throw new Error(`Spotify denied this playback command. Check Premium eligibility and account permissions.${suffix}`);
     }
