@@ -18,14 +18,14 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-Open http://localhost:3000. Update `.env.local` first. The production build command is `npm run build`; start a built app with `npm start`.
+Open http://127.0.0.1:3000. Update `.env.local` first. The production build command is `npm run build`; start a built app with `npm start`.
 
 ## Spotify setup
 
 1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
-2. Add the redirect URI exactly as `https://my-esp32-spotify-deck.vercel.app` for production. For local development, also add `http://localhost:3000`.
+2. Add the redirect URI exactly as `https://my-esp32-spotify-deck.vercel.app` for production. For local development, also add `http://127.0.0.1:3000` and open the app at that address. Spotify requires explicit loopback IPs for local HTTP redirects.
 3. Copy the Client ID to `NEXT_PUBLIC_SPOTIFY_CLIENT_ID`.
-4. Sign in from the dashboard. Authorization Code with PKCE uses a random verifier and validated state; no Spotify client secret is used. The app uses the fixed production callback on that Vercel domain and the current origin for local development.
+4. Sign in from the dashboard. Authorization Code with PKCE uses a random verifier and validated state; no Spotify client secret is used. The app uses the fixed production callback on that Vercel domain and the current loopback origin for local development. Preview or alternate domains are rejected with a diagnostic; use the canonical production domain for sign-in.
 
 The requested playback read and modify scopes are requested during login. Refresh tokens are held in memory and refreshed when supported; refreshing the page requires signing in again. Spotify may return no active device, restrict playback operations to Premium accounts, or rate-limit requests. Open Spotify on a device and select it as the active Spotify Connect device.
 

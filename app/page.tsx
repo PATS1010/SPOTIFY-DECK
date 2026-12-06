@@ -1,2 +1,3 @@
 import Dashboard from "@/components/Dashboard";
-export default function Home() { return <Dashboard />; }
+import OAuthRedirectDiagnostic from "@/components/OAuthRedirectDiagnostic";
+export default function Home() { return <><Dashboard /><OAuthRedirectDiagnostic /></>; }
