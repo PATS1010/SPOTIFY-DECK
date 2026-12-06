@@ -1,3 +1,83 @@
-import type { Track } from "@/types/spotify";import { EMPTY_TRACK } from "@/types/spotify";import type { Tokens } from "@/lib/spotify-auth";
-export async function spotifyRequest(path:string,tokens:Tokens,method="GET",body?:unknown):Promise<{data:any;tokens:Tokens}>{let current=tokens;if(current.expires_at<Date.now()+30000&&current.refresh_token){const {refreshTokens}=await import("@/lib/spotify-auth");current=await refreshTokens(current.refresh_token)}const send=()=>fetch(`https://api.spotify.com/v1${path}`,{method,headers:{Authorization:`Bearer ${current.access_token}`,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});let r=await send();if(r.status===401&&current.refresh_token){const {refreshTokens}=await import("@/lib/spotify-auth");current=await refreshTokens(current.refresh_token);r=await send()}if(r.status===204)return{data:null,tokens:current};if(r.status===404)throw Error("No active Spotify device. Open Spotify on a device and try again.");if(r.status===429)throw Error(`Spotify rate limit. Retry in ${r.headers.get("Retry-After")||"a few"} seconds.`);if(r.status===403)throw Error("Spotify Premium is required for playback controls.");if(!r.ok)throw Error(`Spotify request failed (${r.status})`);return{data:await r.json(),tokens:current}}
-export function parsePlayback(data:any):Track{if(!data?.item)return{...EMPTY_TRACK,device:data?.device?.name||null};return{title:data.item.name,artist:(data.item.artists||[]).map((a:any)=>a.name).join(", "),album:data.item.album?.name||"",artwork_url:data.item.album?.images?.[0]?.url||"",progress_ms:data.progress_ms||0,duration_ms:data.item.duration_ms||0,playing:!!data.is_playing,volume:data.device?.volume_percent??50,device:data.device?.name||null,shuffle:!!data.shuffle_state,repeat:data.repeat_state||"off"}}
+import type { Track } from "@/types/spotify";
+import { EMPTY_TRACK } from "@/types/spotify";
+import type { Tokens } from "@/lib/spotify-auth";
+
+type SpotifyErrorBody = { error?: { message?: string } | string };
+
+export async function spotifyRequest(
+  path: string,
+  tokens: Tokens,
+  method = "GET",
+  body?: unknown,
+): Promise<{ data: any; tokens: Tokens }> {
+  let current = tokens;
+  if (current.expires_at < Date.now() + 30_000 && current.refresh_token) {
+    const { refreshTokens } = await import("@/lib/spotify-auth");
+    current = await refreshTokens(current.refresh_token);
+  }
+
+  const send = () => fetch(`https://api.spotify.com/v1${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${current.access_token}`,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  let response = await send();
+  if (response.status === 401 && current.refresh_token) {
+    const { refreshTokens } = await import("@/lib/spotify-auth");
+    current = await refreshTokens(current.refresh_token);
+    response = await send();
+  }
+  if (response.status === 204) return { data: null, tokens: current };
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const payload = await response.json() as SpotifyErrorBody;
+      detail = typeof payload.error === "string"
+        ? payload.error
+        : payload.error?.message || "";
+    } catch {
+      // Keep the status-based message when Spotify returns no JSON body.
+    }
+    console.warn("[Spotify API] playback request failed", {
+      method,
+      path,
+      status: response.status,
+      detail: detail || undefined,
+    });
+    const suffix = detail ? ` Spotify: ${detail}` : "";
+    if (response.status === 401) throw new Error(`Spotify authorization expired. Sign in again.${suffix}`);
+    if (response.status === 403) {
+      if (path.startsWith("/me/library")) {
+        throw new Error(`Spotify library access was denied. Sign out and reconnect to grant user-library-read and user-library-modify.${suffix}`);
+      }
+      throw new Error(`Spotify denied this playback command. Check Premium eligibility and account permissions.${suffix}`);
+    }
+    if (response.status === 404) throw new Error(`No active Spotify Connect device was found. Open Spotify on a device and try again.${suffix}`);
+    if (response.status === 429) throw new Error(`Spotify rate limit. Retry in ${response.headers.get("Retry-After") || "a few"} seconds.${suffix}`);
+    throw new Error(`Spotify request failed (${response.status}).${suffix}`);
+  }
+  const responseText = await response.text();
+  return { data: responseText ? JSON.parse(responseText) : null, tokens: current };
+}
+
+export function parsePlayback(data: any): Track {
+  if (!data?.item) return { ...EMPTY_TRACK, device: data?.device?.name || null };
+  return {
+    id: data.item.type === "track" && typeof data.item.id === "string" ? data.item.id : null,
+    title: data.item.name,
+    artist: (data.item.artists || []).map((artist: any) => artist.name).join(", "),
+    album: data.item.album?.name || "",
+    artwork_url: data.item.album?.images?.[0]?.url || "",
+    progress_ms: data.progress_ms || 0,
+    duration_ms: data.item.duration_ms || 0,
+    playing: !!data.is_playing,
+    volume: data.device?.volume_percent ?? 50,
+    device: data.device?.name || null,
+    shuffle: !!data.shuffle_state,
+    repeat: data.repeat_state || "off",
+  };
+}

@@ -3,3 +3,4 @@
 @tailwind components;
 @tailwind utilities;
 :root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#080a09;color:#f3f6f3;font-family:Manrope,Arial,sans-serif}button,input,select{font:inherit}button{cursor:pointer}.glass{background:linear-gradient(145deg,rgba(24,29,26,.94),rgba(15,18,16,.91));border:1px solid rgba(255,255,255,.075);box-shadow:0 20px 70px rgba(0,0,0,.2)}.muted{color:#849088}.mono{font-family:'DM Mono',monospace}.green-glow{box-shadow:0 0 32px rgba(30,215,96,.2)}
+.seek-range::-webkit-slider-runnable-track{height:6px;background:transparent}.seek-range::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;margin-top:-3.5px;border:0;border-radius:50%;background:#1ed760;box-shadow:0 0 0 3px rgba(30,215,96,.16)}.seek-range::-moz-range-track{height:6px;background:transparent}.seek-range::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:#1ed760;box-shadow:0 0 0 3px rgba(30,215,96,.16)}

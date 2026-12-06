@@ -27,7 +27,7 @@ Open http://127.0.0.1:3000. Update `.env.local` first. The production build comm
 3. Copy the Client ID to `NEXT_PUBLIC_SPOTIFY_CLIENT_ID`.
 4. Sign in from the dashboard. Authorization Code with PKCE uses a random verifier and validated state; no Spotify client secret is used. The app uses the fixed production callback on that Vercel domain and the current loopback origin for local development. Preview or alternate domains are rejected with a diagnostic; use the canonical production domain for sign-in.
 
-The requested playback read and modify scopes are requested during login. Refresh tokens are held in memory and refreshed when supported; refreshing the page requires signing in again. Spotify may return no active device, restrict playback operations to Premium accounts, or rate-limit requests. Open Spotify on a device and select it as the active Spotify Connect device.
+Playback controls and the Like/Unlike action request `user-read-playback-state`, `user-read-currently-playing`, `user-modify-playback-state`, `user-library-read`, and `user-library-modify` during login. If an existing Spotify session predates the library scopes, sign out and connect again to grant them. Refresh tokens are held in memory and refreshed when supported; refreshing the page requires signing in again. Spotify may return no active device, restrict playback operations to Premium accounts, or rate-limit requests. Open Spotify on a device and select it as the active Spotify Connect device.
 
 ## EMQX setup
 
@@ -55,9 +55,9 @@ Copy `.env.example` to `.env.local` and fill in:
 | `NEXT_PUBLIC_MQTT_USERNAME` | Dedicated restricted browser MQTT user |
 | `NEXT_PUBLIC_MQTT_PASSWORD` | Password for the restricted browser user; visible to visitors |
 | `MQTT_PASSWORD` | Server-only; not read by this browser MQTT client |
-| `LYRICS_PROVIDER_API_KEY` | Reserved for a server-side lyrics provider adapter; no provider is bundled |
+| `LYRICS_PROVIDER_API_KEY` | Not used; lyrics use the public LRCLIB API |
 
-`NEXT_PUBLIC_*` values are shipped to the browser. `MQTT_PASSWORD` is not available in browser code, and this client does not read it. A direct browser-to-EMQX connection requires a browser-visible password, so `NEXT_PUBLIC_MQTT_PASSWORD` must belong to a dedicated account restricted by broker ACLs. For stronger credential secrecy, replace direct browser MQTT with an authenticated server-side MQTT gateway; do not expose an administrator password. The lyrics key is not currently consumed: configure a permitted provider implementation in `lib/lyrics.ts` before adding a server endpoint. Without it, the dashboard says “Lyrics unavailable.” Spotify's standard Web API does not provide synchronized lyrics.
+`NEXT_PUBLIC_*` values are shipped to the browser. `MQTT_PASSWORD` is not available in browser code, and this client does not read it. A direct browser-to-EMQX connection requires a browser-visible password, so `NEXT_PUBLIC_MQTT_PASSWORD` must belong to a dedicated account restricted by broker ACLs. For stronger credential secrecy, replace direct browser MQTT with an authenticated server-side MQTT gateway; do not expose an administrator password. Spotify's Web API does not provide synchronized lyrics, so the dashboard requests lyrics from LRCLIB using the current track title, artist, album, and duration. Lyrics coverage depends on that external catalog.
 
 ## MQTT protocol
 
@@ -65,7 +65,7 @@ Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
 
 - Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
 - Browser publishes playback state at a one-second progress tick to `spotifydeck/001/nowplaying`, and publishes mapping changes to `spotifydeck/001/config`.
-- ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Valid actions: `previous`, `play_pause`, `next`, `volume_up`, `volume_down`, `shuffle`, `repeat`.
+- ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Supported actions include `previous`, `play_pause`, `next`, `extra`, `volume`, `volume_up`, `volume_down`, `shuffle`, and `repeat`. `extra` toggles the current track in Liked Songs; `volume` carries a numeric volume value instead of requiring a button timestamp.
 - ESP32 potentiometer readings are also published to `spotifydeck/001/buttons` as a numeric 0–100 value, for example `{"device":"001","volume":64}`. The browser also accepts `volume_percent` or `{"device":"001","action":"volume","value":64}`. Values are rounded and clamped before being sent to Spotify. During rapid knob movement, intermediate values are coalesced so the latest setting wins without flooding the Spotify API.
 - ESP32 should periodically publish a status object such as `{"device":"001","online":true,"wifi":true,"timestamp":123456}` to `spotifydeck/001/status`.
 - Browser mapping payload: `{"device":"001","mapping":{"1":"previous","2":"play_pause","3":"next","4":"volume_up"}}`.
@@ -117,5 +117,5 @@ Vercel hosts the web app; Spotify API requests and MQTT WSS communication run fr
 - **Device remains offline:** publish a periodic status JSON with `online: true` to the exact status topic.
 - **No active Spotify device / 404:** open Spotify and start or select playback on a Connect device.
 - **403 playback error:** playback controls require Spotify Premium in supported regions/accounts.
-- **Lyrics unavailable:** expected until a separate licensed/authorized synchronized-lyrics provider is implemented.
+- **Lyrics not found:** some tracks have no LRCLIB entry; try another track or check the provider connection.
 - **Production settings do not change:** update Vercel environment values and redeploy.
