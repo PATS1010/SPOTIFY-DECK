@@ -113,12 +113,17 @@ export async function toggleSavedTrack(
 
 export function parsePlayback(data: any): Track {
   if (!data?.item) return { ...EMPTY_TRACK, device: data?.device?.name || null, device_id: data?.device?.id || null };
+  const images = Array.isArray(data.item.album?.images) ? data.item.album.images : [];
+  const artwork = images
+    .filter((image: any) => typeof image?.url === "string" && typeof image.width === "number" && image.width >= 240)
+    .sort((a: any, b: any) => a.width - b.width)[0]
+    || images.find((image: any) => typeof image?.url === "string");
   return {
     id: data.item.type === "track" && typeof data.item.id === "string" ? data.item.id : null,
     title: data.item.name,
     artist: (data.item.artists || []).map((artist: any) => artist.name).join(", "),
     album: data.item.album?.name || "",
-    artwork_url: data.item.album?.images?.[0]?.url || "",
+    artwork_url: artwork?.url || "",
     progress_ms: data.progress_ms || 0,
     duration_ms: data.item.duration_ms || 0,
     playing: !!data.is_playing,
