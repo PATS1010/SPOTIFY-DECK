@@ -66,7 +66,7 @@ Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
 
 - Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
 - Browser publishes playback state to `spotifydeck/001/nowplaying` at most once per second, and publishes mapping changes to `spotifydeck/001/config`.
-- The optional background sync worker polls Spotify every second and publishes retained playback, a cached 122x122 JPEG optimized for the TFT tile, and LRCLIB lyrics. It starts the lyrics lookup immediately when it detects a track change, continues while the dashboard is closed, and honors Spotify's `Retry-After` response when rate limited.
+- The optional background sync worker polls Spotify every second and publishes retained playback, a cached 122x122 JPEG optimized for the TFT tile, and LRCLIB lyrics. It starts the current-track lookup immediately and prefetches lyrics for up to three queued tracks, continues while the dashboard is closed, and honors Spotify's `Retry-After` response when rate limited.
 - ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Supported actions include `previous`, `play_pause`, `next`, `extra`, `volume`, `volume_up`, `volume_down`, `shuffle`, and `repeat`. `extra` toggles the current track in Liked Songs; `volume` carries a numeric volume value instead of requiring a button timestamp.
 - ESP32 potentiometer readings are also published to `spotifydeck/001/buttons` as a numeric 0–100 value, for example `{"device":"001","volume":64}`. The browser also accepts `volume_percent` or `{"device":"001","action":"volume","value":64}`. Values are rounded and clamped before being sent to Spotify. During rapid knob movement, intermediate values are coalesced so the latest setting wins without flooding the Spotify API.
 - ESP32 should periodically publish a status object such as `{"device":"001","online":true,"wifi":true,"timestamp":123456}` to `spotifydeck/001/status`.
@@ -89,7 +89,7 @@ Connect the ESP32 to the same EMQX deployment using MQTT over TLS/WSS-compatible
 
 ## Background sync while the dashboard is closed
 
-The browser-only publisher stops when its tab is closed. To keep the ESP32 updated independently, deploy the included `render.yaml` as a persistent Render web service. The service polls Spotify every second, starts looking up lyrics as soon as a track change is detected, and publishes the retained now-playing payload to MQTT. Its Spotify refresh token is encrypted on the attached persistent disk. Spotify does not push playback changes to this API, so polling sets the practical refresh bound; Spotify may require a longer wait when rate limiting the app.
+The browser-only publisher stops when its tab is closed. To keep the ESP32 updated independently, deploy the included `render.yaml` as a persistent Render web service. The service polls Spotify every second, prefetches lyrics for up to three queued tracks, starts looking up lyrics as soon as another track is detected, and publishes the retained now-playing payload to MQTT. Its Spotify refresh token is encrypted on the attached persistent disk. Spotify does not push playback changes to this API, so polling sets the practical refresh bound; Spotify may require a longer wait when rate limiting the app.
 
 Set these Render environment variables. Use a dedicated MQTT account that can publish only `spotifydeck/001/nowplaying`; keep its credentials out of the browser variables.
 

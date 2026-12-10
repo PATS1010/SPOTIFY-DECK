@@ -151,6 +151,31 @@ async function lyricsFor(track) {
   return request;
 }
 
+async function prefetchQueuedLyrics(accessTokenValue, currentTrackId) {
+  try {
+    const response = await fetch("https://api.spotify.com/v1/me/player/queue", {
+      headers: { Authorization: `Bearer ${accessTokenValue}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    const upcoming = (Array.isArray(data.queue) ? data.queue : [])
+      .filter((item) => item?.type === "track" && item.id !== currentTrackId && item.name)
+      .slice(0, 3);
+    for (const item of upcoming) {
+      const queuedTrack = {
+        title: item.name,
+        artist: (item.artists || []).map((artist) => artist.name).join(", "),
+        album: item.album?.name || "",
+        duration_ms: item.duration_ms || 0,
+      };
+      void lyricsFor(queuedTrack);
+    }
+  } catch {
+    // Queue prefetch is best effort; current-track lookup remains independent.
+  }
+}
+
 async function publishPlayback() {
   if (!tokens || !mqttClient?.connected || spotifyRequestInFlight || Date.now() < spotifyBackoffUntil) return;
   spotifyRequestInFlight = true;
@@ -192,6 +217,7 @@ async function publishPlayback() {
     if (track.album) lyricsParams.set("album_name", track.album);
     if (track.duration_ms) lyricsParams.set("duration", String(Math.round(track.duration_ms / 1000)));
     const lyricsKey = lyricsParams.toString();
+    const trackChanged = trackKey !== currentTrackKey;
     currentTrackKey = trackKey;
     const payload = {
       device: "001", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
@@ -202,6 +228,7 @@ async function publishPlayback() {
     payload.current_lyric = currentLyric(payload.lyrics, payload.progress_ms);
     latestPayload = payload;
     mqttClient.publish(mqttTopic, JSON.stringify(payload), { qos: 0, retain: true });
+    if (trackChanged) void prefetchQueuedLyrics(token, data.item.id);
     if (!lyricsCache.has(lyricsKey)) void lyricsFor(track).then((lyrics) => {
       if (currentTrackKey !== trackKey || !latestPayload) return;
       latestPayload = { ...latestPayload, lyrics };
