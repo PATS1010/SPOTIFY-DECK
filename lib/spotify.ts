@@ -117,7 +117,7 @@ export function parsePlayback(data: any): Track {
   const availableArtwork = images
     .filter((image: any) => typeof image?.url === "string" && typeof image.width === "number")
     .sort((a: any, b: any) => a.width - b.width);
-  const deviceArtwork = availableArtwork[0] || images.find((image: any) => typeof image?.url === "string");
+  const deviceArtwork = availableArtwork.find((image: any) => image.width === 64 && image.height === 64);
   const displayArtwork = availableArtwork.find((image: any) => image.width >= 240) || availableArtwork.at(-1) || deviceArtwork;
   return {
     id: data.item.type === "track" && typeof data.item.id === "string" ? data.item.id : null,

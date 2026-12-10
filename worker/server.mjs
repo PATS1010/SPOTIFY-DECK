@@ -29,8 +29,9 @@ let spotifyRequestInFlight = false;
 let mqttClient = null;
 let currentTrackKey = "";
 let latestPayload = null;
+let spotifyBackoffUntil = 0;
 
-const emptyPayload = { device: "001", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, artwork_url: "", lyrics: [] };
+const emptyPayload = { device: "001", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, artwork_url: "", current_lyric: "", lyrics: [] };
 
 function required(name) {
   const value = process.env[name];
@@ -71,6 +72,17 @@ function checkAdminPassword(value) {
 function send(res, status, body, contentType = "text/plain; charset=utf-8") {
   res.writeHead(status, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   res.end(body);
+}
+
+function currentLyric(lines, progressMs) {
+  if (!lines.length || (lines.length > 1 && lines.every((line) => line.time_ms === 0))) return "";
+  let low = 0, high = lines.length - 1, active = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lines[mid].time_ms <= progressMs + 150) { active = mid; low = mid + 1; }
+    else high = mid - 1;
+  }
+  return active >= 0 ? lines[active].text : "";
 }
 
 async function exchangeToken(body) {
@@ -139,7 +151,7 @@ async function lyricsFor(track) {
 }
 
 async function publishPlayback() {
-  if (!tokens || !mqttClient?.connected || spotifyRequestInFlight) return;
+  if (!tokens || !mqttClient?.connected || spotifyRequestInFlight || Date.now() < spotifyBackoffUntil) return;
   spotifyRequestInFlight = true;
   try {
     const token = await accessToken();
@@ -154,6 +166,12 @@ async function publishPlayback() {
       return;
     }
     if (response.status === 401) { tokens.expiresAt = 0; return; }
+    if (response.status === 429) {
+      const retryAfterSeconds = Number(response.headers.get("Retry-After")) || 5;
+      spotifyBackoffUntil = Date.now() + Math.max(1000, retryAfterSeconds * 1000);
+      console.warn(`[worker] Spotify rate limited playback polling; pausing for ${Math.ceil((spotifyBackoffUntil - Date.now()) / 1000)} seconds`);
+      return;
+    }
     if (!response.ok) throw new Error(`Spotify playback request failed (${response.status}).`);
     const data = await response.json();
     if (!data.item) {
@@ -163,7 +181,7 @@ async function publishPlayback() {
       return;
     }
     const images = Array.isArray(data.item.album?.images) ? data.item.album.images : [];
-    const artwork = images.filter((image) => typeof image.url === "string" && Number.isFinite(image.width)).sort((a, b) => a.width - b.width)[0] || images.find((image) => typeof image.url === "string");
+    const artwork = images.find((image) => image.width === 64 && image.height === 64 && typeof image.url === "string");
     const track = {
       title: data.item.name || "", artist: (data.item.artists || []).map((artist) => artist.name).join(", "),
       album: data.item.album?.name || "", duration_ms: data.item.duration_ms || 0,
@@ -178,11 +196,13 @@ async function publishPlayback() {
       device: "001", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
       volume: data.device?.volume_percent ?? 0, artwork_url: artwork?.url || "", lyrics: lyricsCache.get(lyricsKey) || [],
     };
+    payload.current_lyric = currentLyric(payload.lyrics, payload.progress_ms);
     latestPayload = payload;
     mqttClient.publish(mqttTopic, JSON.stringify(payload), { qos: 0, retain: true });
     if (!lyricsCache.has(lyricsKey)) void lyricsFor(track).then((lyrics) => {
       if (currentTrackKey !== trackKey || !latestPayload) return;
       latestPayload = { ...latestPayload, lyrics };
+      latestPayload.current_lyric = currentLyric(lyrics, latestPayload.progress_ms);
       mqttClient.publish(mqttTopic, JSON.stringify(latestPayload), { qos: 0, retain: true });
     });
   } catch (error) {
@@ -244,6 +264,6 @@ try {
 mqttClient = mqtt.connect(mqttUrl, { username: mqttUsername, password: mqttPassword, clientId: `spotifydeck_worker_${randomBytes(8).toString("hex")}`, clean: true, reconnectPeriod: 3000, connectTimeout: 10000, keepalive: 30 });
 mqttClient.on("connect", () => console.info("[worker] MQTT connected"));
 mqttClient.on("error", (error) => console.error("[worker] MQTT error:", error.message));
-const pollTimer = setInterval(() => void publishPlayback(), 3000);
+const pollTimer = setInterval(() => void publishPlayback(), 1000);
 server.listen(port, "0.0.0.0", () => console.info(`[worker] listening on ${port}`));
 process.on("SIGTERM", () => { clearInterval(pollTimer); mqttClient.end(true); server.close(() => process.exit(0)); });
