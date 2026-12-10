@@ -64,7 +64,7 @@ Copy `.env.example` to `.env.local` and fill in:
 Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
 
 - Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
-- Browser publishes playback state at a one-second progress tick to `spotifydeck/001/nowplaying`, and publishes mapping changes to `spotifydeck/001/config`.
+- Browser publishes playback state to `spotifydeck/001/nowplaying` at most once per second, and publishes mapping changes to `spotifydeck/001/config`.
 - ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Supported actions include `previous`, `play_pause`, `next`, `extra`, `volume`, `volume_up`, `volume_down`, `shuffle`, and `repeat`. `extra` toggles the current track in Liked Songs; `volume` carries a numeric volume value instead of requiring a button timestamp.
 - ESP32 potentiometer readings are also published to `spotifydeck/001/buttons` as a numeric 0–100 value, for example `{"device":"001","volume":64}`. The browser also accepts `volume_percent` or `{"device":"001","action":"volume","value":64}`. Values are rounded and clamped before being sent to Spotify. During rapid knob movement, intermediate values are coalesced so the latest setting wins without flooding the Spotify API.
 - ESP32 should periodically publish a status object such as `{"device":"001","online":true,"wifi":true,"timestamp":123456}` to `spotifydeck/001/status`.
