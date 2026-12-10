@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 const allowedHosts = new Set(["i.scdn.co", "image-cdn-ak.spotifycdn.com"]);
 const maxSourceBytes = 2 * 1024 * 1024;
-const tileSize = 122;
+const artworkSize = 96;
 
 function isAllowedImageUrl(value: string) {
   try {
@@ -49,8 +49,8 @@ export async function GET(request: Request) {
     const source = await downloadSpotifyImage(sourceUrl);
     const jpeg = await sharp(source, { limitInputPixels: 1_000_000 })
       .rotate()
-      .resize(tileSize, tileSize, { fit: "cover", position: "centre" })
-      .jpeg({ quality: 30, chromaSubsampling: "4:2:0", mozjpeg: true, progressive: false })
+      .resize(artworkSize, artworkSize, { fit: "cover", position: "centre" })
+      .jpeg({ quality: 20, chromaSubsampling: "4:2:0", mozjpeg: true, progressive: false })
       .toBuffer();
 
     return new Response(new Uint8Array(jpeg), {
