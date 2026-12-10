@@ -181,7 +181,7 @@ async function publishPlayback() {
       return;
     }
     const images = Array.isArray(data.item.album?.images) ? data.item.album.images : [];
-    const artwork = images.find((image) => image.width === 64 && image.height === 64 && typeof image.url === "string");
+    const artwork = images.find((image) => image.width === 300 && image.height === 300 && typeof image.url === "string");
     const track = {
       title: data.item.name || "", artist: (data.item.artists || []).map((artist) => artist.name).join(", "),
       album: data.item.album?.name || "", duration_ms: data.item.duration_ms || 0,
