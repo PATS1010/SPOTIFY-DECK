@@ -66,7 +66,7 @@ Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
 
 - Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
 - Browser publishes playback state to `spotifydeck/001/nowplaying` at most once per second, and publishes mapping changes to `spotifydeck/001/config`.
-- The optional background sync worker polls Spotify every second and publishes retained playback, the exact 300x300 album thumbnail URL, and LRCLIB lyrics. It starts the lyrics lookup immediately when it detects a track change, continues while the dashboard is closed, and honors Spotify's `Retry-After` response when rate limited.
+- The optional background sync worker polls Spotify every second and publishes retained playback, a cached 122x122 JPEG optimized for the TFT tile, and LRCLIB lyrics. It starts the lyrics lookup immediately when it detects a track change, continues while the dashboard is closed, and honors Spotify's `Retry-After` response when rate limited.
 - ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Supported actions include `previous`, `play_pause`, `next`, `extra`, `volume`, `volume_up`, `volume_down`, `shuffle`, and `repeat`. `extra` toggles the current track in Liked Songs; `volume` carries a numeric volume value instead of requiring a button timestamp.
 - ESP32 potentiometer readings are also published to `spotifydeck/001/buttons` as a numeric 0–100 value, for example `{"device":"001","volume":64}`. The browser also accepts `volume_percent` or `{"device":"001","action":"volume","value":64}`. Values are rounded and clamped before being sent to Spotify. During rapid knob movement, intermediate values are coalesced so the latest setting wins without flooding the Spotify API.
 - ESP32 should periodically publish a status object such as `{"device":"001","online":true,"wifi":true,"timestamp":123456}` to `spotifydeck/001/status`.
@@ -85,7 +85,7 @@ The browser rejects malformed button events and wrong device IDs, and suppresses
 
 ## ESP32 connection notes
 
-Connect the ESP32 to the same EMQX deployment using MQTT over TLS/WSS-compatible transport supported by the firmware's network stack (typically MQTT over TLS/TCP on port 8883, rather than browser WebSocket). Validate the broker certificate; do not disable TLS verification. Use only the ESP32 account and the device ACL above. Subscribe to control, nowplaying, and config; publish button and periodic status JSON. Apply mappings by button number. For display sync, use `progress_ms`, `playing`, and `duration_ms`. Render `current_lyric` as the single active line; `lyrics` remains an array of separate timed lines for devices that render their own synchronized scroll. `artwork_url` is an HTTPS image URL, not image bytes: the firmware must download it over HTTPS, handle redirects if returned, and decode the JPEG with a TFT-compatible decoder. The `artwork_url` sent to the ESP32 points only to Spotify's exact 300x300 album thumbnail, which the ESP32 center-crops to fit its 122x122 TFT art tile; if Spotify has no exact 300x300 variant, the URL is empty. The dashboard uses a larger thumbnail for display. The background worker includes LRCLIB lyrics when a match is available.
+Connect the ESP32 to the same EMQX deployment using MQTT over TLS/WSS-compatible transport supported by the firmware's network stack (typically MQTT over TLS/TCP on port 8883, rather than browser WebSocket). Validate the broker certificate; do not disable TLS verification. Use only the ESP32 account and the device ACL above. Subscribe to control, nowplaying, and config; publish button and periodic status JSON. Apply mappings by button number. For display sync, use `progress_ms`, `playing`, and `duration_ms`. Render `current_lyric` as the single active line; `lyrics` remains an array of separate timed lines for devices that render their own synchronized scroll. `artwork_url` is an HTTPS image URL, not image bytes: the firmware must download it over HTTPS, handle redirects if returned, and decode the JPEG with a TFT-compatible decoder. The `artwork_url` sent to the ESP32 points to the website's image optimizer, which center-crops Spotify's 300x300 thumbnail into a 122x122 JPEG at quality 48 for the TFT tile. The optimizer caches the result to speed up repeat downloads. The dashboard uses a larger thumbnail for display. The background worker includes LRCLIB lyrics when a match is available.
 
 ## Background sync while the dashboard is closed
 
@@ -97,6 +97,7 @@ Set these Render environment variables. Use a dedicated MQTT account that can pu
 | --- | --- |
 | `SPOTIFY_CLIENT_ID` | The same Spotify app client ID used by the dashboard |
 | `SPOTIFY_REDIRECT_URI` | `https://<your-render-service>.onrender.com/spotify/callback` |
+| `ARTWORK_PROXY_BASE_URL` | `https://my-esp32-spotify-deck.vercel.app` |
 | `MQTT_URL` | Secure MQTT broker URL; the existing WSS URL may be used if enabled for Node clients |
 | `MQTT_USERNAME` / `MQTT_PASSWORD` | Dedicated worker MQTT credentials |
 | `WORKER_ADMIN_PASSWORD` | A unique password of at least 24 characters for starting Spotify authorization |

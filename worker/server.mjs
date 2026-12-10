@@ -7,6 +7,7 @@ import mqtt from "mqtt";
 const port = Number(process.env.PORT || 3000);
 const clientId = required("SPOTIFY_CLIENT_ID");
 const redirectUri = required("SPOTIFY_REDIRECT_URI");
+const artworkProxyBase = (process.env.ARTWORK_PROXY_BASE_URL || "https://my-esp32-spotify-deck.vercel.app").replace(/\/$/, "");
 const mqttUrl = required("MQTT_URL");
 const mqttUsername = required("MQTT_USERNAME");
 const mqttPassword = required("MQTT_PASSWORD");
@@ -194,7 +195,9 @@ async function publishPlayback() {
     currentTrackKey = trackKey;
     const payload = {
       device: "001", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
-      volume: data.device?.volume_percent ?? 0, artwork_url: artwork?.url || "", lyrics: lyricsCache.get(lyricsKey) || [],
+      volume: data.device?.volume_percent ?? 0,
+      artwork_url: artwork?.url ? `${artworkProxyBase}/api/artwork?url=${encodeURIComponent(artwork.url)}` : "",
+      lyrics: lyricsCache.get(lyricsKey) || [],
     };
     payload.current_lyric = currentLyric(payload.lyrics, payload.progress_ms);
     latestPayload = payload;

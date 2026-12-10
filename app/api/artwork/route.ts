@@ -1,0 +1,67 @@
+import sharp from "sharp";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const allowedHosts = new Set(["i.scdn.co", "image-cdn-ak.spotifycdn.com"]);
+const maxSourceBytes = 2 * 1024 * 1024;
+const tileSize = 122;
+
+function isAllowedImageUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && allowedHosts.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+async function downloadSpotifyImage(initialUrl: string) {
+  let url = initialUrl;
+  for (let redirects = 0; redirects <= 3; redirects++) {
+    if (!isAllowedImageUrl(url)) throw new Error("Unsupported artwork host.");
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000) });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location || redirects === 3) throw new Error("Artwork redirect limit reached.");
+      url = new URL(location, url).toString();
+      continue;
+    }
+    if (!response.ok) throw new Error(`Artwork provider returned ${response.status}.`);
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.toLowerCase().startsWith("image/")) throw new Error("Artwork response was not an image.");
+    const declaredSize = Number(response.headers.get("content-length"));
+    if (declaredSize > maxSourceBytes) throw new Error("Artwork source is too large.");
+    const source = Buffer.from(await response.arrayBuffer());
+    if (source.length > maxSourceBytes) throw new Error("Artwork source is too large.");
+    return source;
+  }
+  throw new Error("Artwork redirect limit reached.");
+}
+
+export async function GET(request: Request) {
+  const sourceUrl = new URL(request.url).searchParams.get("url");
+  if (!sourceUrl || !isAllowedImageUrl(sourceUrl)) {
+    return new Response("Invalid artwork URL.", { status: 400 });
+  }
+
+  try {
+    const source = await downloadSpotifyImage(sourceUrl);
+    const jpeg = await sharp(source, { limitInputPixels: 1_000_000 })
+      .rotate()
+      .resize(tileSize, tileSize, { fit: "cover", position: "centre" })
+      .jpeg({ quality: 48, chromaSubsampling: "4:2:0", mozjpeg: true })
+      .toBuffer();
+
+    return new Response(new Uint8Array(jpeg), {
+      headers: {
+        "Content-Type": "image/jpeg",
+        "Content-Length": String(jpeg.length),
+        "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch {
+    return new Response("Artwork could not be processed.", { status: 502 });
+  }
+}
