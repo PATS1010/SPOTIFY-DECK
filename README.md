@@ -41,6 +41,7 @@ Create separate users and credentials for browser and ESP32. The browser passwor
 | Browser | Publish | `spotifydeck/001/control`, `spotifydeck/001/nowplaying`, `spotifydeck/001/config` |
 | ESP32 | Subscribe | `spotifydeck/001/control`, `spotifydeck/001/nowplaying`, `spotifydeck/001/config` |
 | ESP32 | Publish | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
+| Background sync worker | Publish | `spotifydeck/001/nowplaying` |
 
 Deny all other topics. MQTT account ACLs and listener configuration are managed in EMQX; the app does not create broker users or permissions. The browser MQTT username and password are delivered to every site visitor. Create a separate low-privilege browser user with only the ACL permissions above; never use an administrator or ESP32 credential in the browser.
 
@@ -65,6 +66,7 @@ Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
 
 - Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
 - Browser publishes playback state to `spotifydeck/001/nowplaying` at most once per second, and publishes mapping changes to `spotifydeck/001/config`.
+- The optional background sync worker polls Spotify every 3 seconds and publishes retained playback, the smallest available album thumbnail URL, and LRCLIB lyrics. It continues while the dashboard is closed.
 - ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Supported actions include `previous`, `play_pause`, `next`, `extra`, `volume`, `volume_up`, `volume_down`, `shuffle`, and `repeat`. `extra` toggles the current track in Liked Songs; `volume` carries a numeric volume value instead of requiring a button timestamp.
 - ESP32 potentiometer readings are also published to `spotifydeck/001/buttons` as a numeric 0–100 value, for example `{"device":"001","volume":64}`. The browser also accepts `volume_percent` or `{"device":"001","action":"volume","value":64}`. Values are rounded and clamped before being sent to Spotify. During rapid knob movement, intermediate values are coalesced so the latest setting wins without flooding the Spotify API.
 - ESP32 should periodically publish a status object such as `{"device":"001","online":true,"wifi":true,"timestamp":123456}` to `spotifydeck/001/status`.
@@ -83,7 +85,24 @@ The browser rejects malformed button events and wrong device IDs, and suppresses
 
 ## ESP32 connection notes
 
-Connect the ESP32 to the same EMQX deployment using MQTT over TLS/WSS-compatible transport supported by the firmware's network stack (typically MQTT over TLS/TCP on port 8883, rather than browser WebSocket). Validate the broker certificate; do not disable TLS verification. Use only the ESP32 account and the device ACL above. Subscribe to control, nowplaying, and config; publish button and periodic status JSON. Apply mappings by button number. For display sync, use `progress_ms`, `playing`, and `duration_ms`. `artwork_url` is an HTTPS image URL, not image bytes: the firmware must download it over HTTPS, handle redirects if returned, and decode the JPEG with a TFT-compatible decoder. The `artwork_url` sent to the ESP32 points to Spotify's smallest available album thumbnail (typically 64x64) to minimize download and decode cost. The dashboard uses a larger thumbnail for display. Lyrics are empty until a provider is configured.
+Connect the ESP32 to the same EMQX deployment using MQTT over TLS/WSS-compatible transport supported by the firmware's network stack (typically MQTT over TLS/TCP on port 8883, rather than browser WebSocket). Validate the broker certificate; do not disable TLS verification. Use only the ESP32 account and the device ACL above. Subscribe to control, nowplaying, and config; publish button and periodic status JSON. Apply mappings by button number. For display sync, use `progress_ms`, `playing`, and `duration_ms`. `artwork_url` is an HTTPS image URL, not image bytes: the firmware must download it over HTTPS, handle redirects if returned, and decode the JPEG with a TFT-compatible decoder. The `artwork_url` sent to the ESP32 points to Spotify's smallest available album thumbnail (typically 64x64) to minimize download and decode cost. The dashboard uses a larger thumbnail for display. The background worker includes LRCLIB lyrics when a match is available.
+
+## Background sync while the dashboard is closed
+
+The browser-only publisher stops when its tab is closed. To keep the ESP32 updated independently, deploy the included `render.yaml` as a persistent Render web service. The service runs a Spotify poller, looks up lyrics when the track changes, and publishes the retained now-playing payload to MQTT. Its Spotify refresh token is encrypted on the attached persistent disk.
+
+Set these Render environment variables. Use a dedicated MQTT account that can publish only `spotifydeck/001/nowplaying`; keep its credentials out of the browser variables.
+
+| Variable | Value |
+| --- | --- |
+| `SPOTIFY_CLIENT_ID` | The same Spotify app client ID used by the dashboard |
+| `SPOTIFY_REDIRECT_URI` | `https://<your-render-service>.onrender.com/spotify/callback` |
+| `MQTT_URL` | Secure MQTT broker URL; the existing WSS URL may be used if enabled for Node clients |
+| `MQTT_USERNAME` / `MQTT_PASSWORD` | Dedicated worker MQTT credentials |
+| `WORKER_ADMIN_PASSWORD` | A unique password of at least 24 characters for starting Spotify authorization |
+| `TOKEN_ENCRYPTION_KEY` | 64 random hex characters, for example generated with `openssl rand -hex 32` |
+
+Add the exact `SPOTIFY_REDIRECT_URI` to the Spotify app's redirect URI allowlist, deploy the service, open its Render URL, enter `WORKER_ADMIN_PASSWORD`, and authorize Spotify once. Generate `TOKEN_ENCRYPTION_KEY` with `openssl rand -hex 32` or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. The worker then keeps publishing when the dashboard is closed. A Render persistent service and disk are required; the included Blueprint uses the Starter service plan. The first deployment is not connected until this setup and Spotify authorization are complete.
 
 ## GitHub upload
 

@@ -1,0 +1,249 @@
+import { createServer } from "node:http";
+import { randomBytes, createHash, timingSafeEqual, createCipheriv, createDecipheriv } from "node:crypto";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
+import mqtt from "mqtt";
+
+const port = Number(process.env.PORT || 3000);
+const clientId = required("SPOTIFY_CLIENT_ID");
+const redirectUri = required("SPOTIFY_REDIRECT_URI");
+const mqttUrl = required("MQTT_URL");
+const mqttUsername = required("MQTT_USERNAME");
+const mqttPassword = required("MQTT_PASSWORD");
+const adminPassword = required("WORKER_ADMIN_PASSWORD");
+const encryptionKey = Buffer.from(required("TOKEN_ENCRYPTION_KEY"), "hex");
+if (encryptionKey.length !== 32) throw new Error("TOKEN_ENCRYPTION_KEY must be 64 hexadecimal characters.");
+if (adminPassword.length < 24) throw new Error("WORKER_ADMIN_PASSWORD must be at least 24 characters.");
+if (!redirectUri.startsWith("https://")) throw new Error("SPOTIFY_REDIRECT_URI must use HTTPS.");
+if (!/^(wss|mqtts):$/.test(new URL(mqttUrl).protocol)) throw new Error("MQTT_URL must use a secure wss:// or mqtts:// connection.");
+
+const tokenPath = process.env.TOKEN_FILE || "/var/data/spotify-token.enc";
+const mqttTopic = "spotifydeck/001/nowplaying";
+const scopes = "user-read-playback-state user-read-currently-playing";
+const authStates = new Map();
+const authAttempts = new Map();
+const lyricsCache = new Map();
+const lyricsRequests = new Map();
+let tokens = null;
+let spotifyRequestInFlight = false;
+let mqttClient = null;
+let currentTrackKey = "";
+let latestPayload = null;
+
+const emptyPayload = { device: "001", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, artwork_url: "", lyrics: [] };
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
+  return value;
+}
+
+function encrypt(value) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return JSON.stringify({ iv: iv.toString("hex"), tag: cipher.getAuthTag().toString("hex"), data: encrypted.toString("hex") });
+}
+
+function decrypt(value) {
+  const record = JSON.parse(value);
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey, Buffer.from(record.iv, "hex"));
+  decipher.setAuthTag(Buffer.from(record.tag, "hex"));
+  return Buffer.concat([decipher.update(Buffer.from(record.data, "hex")), decipher.final()]).toString("utf8");
+}
+
+async function persistRefreshToken(refreshToken) {
+  await mkdir(dirname(tokenPath), { recursive: true });
+  await writeFile(tokenPath, encrypt(refreshToken), { mode: 0o600 });
+}
+
+async function loadRefreshToken() {
+  try { return decrypt(await readFile(tokenPath, "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+function checkAdminPassword(value) {
+  const candidate = Buffer.from(String(value || ""));
+  const expected = Buffer.from(adminPassword);
+  return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+}
+
+function send(res, status, body, contentType = "text/plain; charset=utf-8") {
+  res.writeHead(status, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+  res.end(body);
+}
+
+async function exchangeToken(body) {
+  const response = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: clientId, ...body }),
+  });
+  if (!response.ok) throw new Error(`Spotify token request failed (${response.status}).`);
+  return response.json();
+}
+
+async function accessToken() {
+  if (!tokens) return null;
+  if (tokens.expiresAt < Date.now() + 30_000) {
+    const refreshed = await exchangeToken({ grant_type: "refresh_token", refresh_token: tokens.refreshToken });
+    tokens.accessToken = refreshed.access_token;
+    tokens.expiresAt = Date.now() + refreshed.expires_in * 1000;
+    tokens.refreshToken = refreshed.refresh_token || tokens.refreshToken;
+    await persistRefreshToken(tokens.refreshToken);
+  }
+  return tokens.accessToken;
+}
+
+async function lyricsFor(track) {
+  const query = new URLSearchParams({ track_name: track.title, artist_name: track.artist });
+  if (track.album) query.set("album_name", track.album);
+  if (track.duration_ms) query.set("duration", String(Math.round(track.duration_ms / 1000)));
+  const key = query.toString();
+  if (lyricsCache.has(key)) return lyricsCache.get(key);
+  if (lyricsRequests.has(key)) return lyricsRequests.get(key);
+  const request = (async () => { try {
+    const response = await fetch(`https://lrclib.net/api/get?${query}`, {
+      headers: { "Lrclib-Client": "Spotify Deck Pro/1.0.0 (https://my-esp32-spotify-deck.vercel.app)" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.status === 404) {
+      if (lyricsCache.size >= 100) lyricsCache.delete(lyricsCache.keys().next().value);
+      lyricsCache.set(key, []);
+      return [];
+    }
+    if (!response.ok) return [];
+    const record = await response.json();
+    const result = [];
+    if (record.instrumental) {
+      if (lyricsCache.size >= 100) lyricsCache.delete(lyricsCache.keys().next().value);
+      lyricsCache.set(key, result);
+      return result;
+    }
+    if (record.syncedLyrics) {
+      for (const raw of record.syncedLyrics.split(/\r?\n/)) {
+        const matches = [...raw.matchAll(/\[(\d{2}):(\d{2})(?:\.(\d{1,3}))?\]/g)];
+        const text = raw.replace(/(?:\[\d{2}:\d{2}(?:\.\d{1,3})?\])+/, "").trim();
+        if (!text) continue;
+        for (const match of matches) result.push({ time_ms: Number(match[1]) * 60000 + Number(match[2]) * 1000 + Number((match[3] || "").padEnd(3, "0") || 0), text });
+      }
+      result.sort((a, b) => a.time_ms - b.time_ms);
+    }
+    if (!result.length) for (const text of (record.plainLyrics || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) result.push({ time_ms: 0, text });
+    if (lyricsCache.size >= 100) lyricsCache.delete(lyricsCache.keys().next().value);
+    lyricsCache.set(key, result);
+    return result;
+  } catch { return []; } })().finally(() => lyricsRequests.delete(key));
+  lyricsRequests.set(key, request);
+  return request;
+}
+
+async function publishPlayback() {
+  if (!tokens || !mqttClient?.connected || spotifyRequestInFlight) return;
+  spotifyRequestInFlight = true;
+  try {
+    const token = await accessToken();
+    const response = await fetch("https://api.spotify.com/v1/me/player", {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.status === 204) {
+      currentTrackKey = "";
+      latestPayload = emptyPayload;
+      mqttClient.publish(mqttTopic, JSON.stringify(emptyPayload), { qos: 0, retain: true });
+      return;
+    }
+    if (response.status === 401) { tokens.expiresAt = 0; return; }
+    if (!response.ok) throw new Error(`Spotify playback request failed (${response.status}).`);
+    const data = await response.json();
+    if (!data.item) {
+      currentTrackKey = "";
+      latestPayload = emptyPayload;
+      mqttClient.publish(mqttTopic, JSON.stringify(emptyPayload), { qos: 0, retain: true });
+      return;
+    }
+    const images = Array.isArray(data.item.album?.images) ? data.item.album.images : [];
+    const artwork = images.filter((image) => typeof image.url === "string" && Number.isFinite(image.width)).sort((a, b) => a.width - b.width)[0] || images.find((image) => typeof image.url === "string");
+    const track = {
+      title: data.item.name || "", artist: (data.item.artists || []).map((artist) => artist.name).join(", "),
+      album: data.item.album?.name || "", duration_ms: data.item.duration_ms || 0,
+    };
+    const trackKey = `${data.item.id || track.title}|${track.artist}|${track.album}|${track.duration_ms}`;
+    const lyricsParams = new URLSearchParams({ track_name: track.title, artist_name: track.artist });
+    if (track.album) lyricsParams.set("album_name", track.album);
+    if (track.duration_ms) lyricsParams.set("duration", String(Math.round(track.duration_ms / 1000)));
+    const lyricsKey = lyricsParams.toString();
+    currentTrackKey = trackKey;
+    const payload = {
+      device: "001", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
+      volume: data.device?.volume_percent ?? 0, artwork_url: artwork?.url || "", lyrics: lyricsCache.get(lyricsKey) || [],
+    };
+    latestPayload = payload;
+    mqttClient.publish(mqttTopic, JSON.stringify(payload), { qos: 0, retain: true });
+    if (!lyricsCache.has(lyricsKey)) void lyricsFor(track).then((lyrics) => {
+      if (currentTrackKey !== trackKey || !latestPayload) return;
+      latestPayload = { ...latestPayload, lyrics };
+      mqttClient.publish(mqttTopic, JSON.stringify(latestPayload), { qos: 0, retain: true });
+    });
+  } catch (error) {
+    console.error("[worker] playback sync failed:", error.message);
+  } finally { spotifyRequestInFlight = false; }
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  if (req.method === "GET" && url.pathname === "/health") return send(res, 200, "ok");
+  if (req.method === "GET" && url.pathname === "/") {
+    const status = tokens ? "Spotify connected. Playback sync is active." : "Connect Spotify to enable ESP32 sync while the dashboard is closed.";
+    return send(res, 200, `<!doctype html><meta name="viewport" content="width=device-width"><title>Spotify Deck Sync</title><main style="font:16px system-ui;max-width:480px;margin:12vh auto;padding:24px"><h1>Spotify Deck background sync</h1><p>${status}</p><form method="post" action="/auth/start"><label>Worker admin password<br><input name="password" type="password" required autocomplete="current-password"></label><p><button>Connect Spotify</button></p></form></main>`, "text/html; charset=utf-8");
+  }
+  if (req.method === "POST" && url.pathname === "/auth/start") {
+    const remote = req.socket.remoteAddress || "unknown";
+    const attempts = authAttempts.get(remote) || { count: 0, resetAt: Date.now() + 60_000 };
+    if (attempts.resetAt <= Date.now()) { attempts.count = 0; attempts.resetAt = Date.now() + 60_000; }
+    if (attempts.count >= 10) return send(res, 429, "Too many attempts. Wait one minute and try again.");
+    attempts.count++;
+    authAttempts.set(remote, attempts);
+    let raw = "";
+    for await (const chunk of req) { raw += chunk; if (raw.length > 4096) return send(res, 413, "Request too large."); }
+    const form = new URLSearchParams(raw);
+    if (!checkAdminPassword(form.get("password"))) return send(res, 401, "Invalid worker password.");
+    authAttempts.delete(remote);
+    for (const [savedState, auth] of authStates) if (Date.now() - auth.createdAt > 10 * 60_000) authStates.delete(savedState);
+    const state = randomBytes(24).toString("hex");
+    const verifier = randomBytes(48).toString("base64url");
+    authStates.set(state, { verifier, createdAt: Date.now() });
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const params = new URLSearchParams({ client_id: clientId, response_type: "code", redirect_uri: redirectUri, scope: scopes, state, code_challenge_method: "S256", code_challenge: challenge });
+    res.writeHead(303, { Location: `https://accounts.spotify.com/authorize?${params}`, "Cache-Control": "no-store" });
+    return res.end();
+  }
+  if (req.method === "GET" && url.pathname === "/spotify/callback") {
+    const state = url.searchParams.get("state");
+    const auth = authStates.get(state);
+    authStates.delete(state);
+    if (!auth || Date.now() - auth.createdAt > 10 * 60_000) return send(res, 400, "Spotify sign-in state expired. Start again.");
+    if (url.searchParams.has("error")) return send(res, 400, "Spotify authorization was declined.");
+    try {
+      const result = await exchangeToken({ grant_type: "authorization_code", code: url.searchParams.get("code") || "", redirect_uri: redirectUri, code_verifier: auth.verifier });
+      if (!result.access_token || !result.refresh_token) throw new Error("Spotify did not provide the required tokens.");
+      tokens = { accessToken: result.access_token, refreshToken: result.refresh_token, expiresAt: Date.now() + result.expires_in * 1000 };
+      await persistRefreshToken(tokens.refreshToken);
+      void publishPlayback();
+      return send(res, 200, "Spotify connected. You can close this page; the ESP32 sync will keep running.");
+    } catch (error) { console.error("[worker] Spotify authorization failed:", error.message); return send(res, 502, "Spotify connection failed. Check the worker logs and try again."); }
+  }
+  send(res, 404, "Not found.");
+});
+
+try {
+  const refreshToken = await loadRefreshToken();
+  if (refreshToken) tokens = { accessToken: "", refreshToken, expiresAt: 0 };
+} catch (error) { console.error("[worker] stored token could not be decrypted; reconnect Spotify:", error.message); }
+
+mqttClient = mqtt.connect(mqttUrl, { username: mqttUsername, password: mqttPassword, clientId: `spotifydeck_worker_${randomBytes(8).toString("hex")}`, clean: true, reconnectPeriod: 3000, connectTimeout: 10000, keepalive: 30 });
+mqttClient.on("connect", () => console.info("[worker] MQTT connected"));
+mqttClient.on("error", (error) => console.error("[worker] MQTT error:", error.message));
+const pollTimer = setInterval(() => void publishPlayback(), 3000);
+server.listen(port, "0.0.0.0", () => console.info(`[worker] listening on ${port}`));
+process.on("SIGTERM", () => { clearInterval(pollTimer); mqttClient.end(true); server.close(() => process.exit(0)); });

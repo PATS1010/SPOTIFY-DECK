@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: spotify-deck-background-sync
+    runtime: node
+    plan: starter
+    buildCommand: npm ci
+    startCommand: npm run worker
+    healthCheckPath: /health
+    disk:
+      name: spotify-deck-token-store
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_REDIRECT_URI
+        sync: false
+      - key: MQTT_URL
+        sync: false
+      - key: MQTT_USERNAME
+        sync: false
+      - key: MQTT_PASSWORD
+        sync: false
+      - key: WORKER_ADMIN_PASSWORD
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
