@@ -50,7 +50,7 @@ export async function GET(request: Request) {
     const jpeg = await sharp(source, { limitInputPixels: 1_000_000 })
       .rotate()
       .resize(tileSize, tileSize, { fit: "cover", position: "centre" })
-      .jpeg({ quality: 48, chromaSubsampling: "4:2:0", mozjpeg: true })
+      .jpeg({ quality: 30, chromaSubsampling: "4:2:0", mozjpeg: true, progressive: false })
       .toBuffer();
 
     return new Response(new Uint8Array(jpeg), {
