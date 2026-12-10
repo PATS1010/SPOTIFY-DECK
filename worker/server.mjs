@@ -170,9 +170,29 @@ async function prefetchQueuedLyrics(accessTokenValue, currentTrackId) {
         duration_ms: item.duration_ms || 0,
       };
       void lyricsFor(queuedTrack);
+      void prewarmArtwork(item);
     }
   } catch {
     // Queue prefetch is best effort; current-track lookup remains independent.
+  }
+}
+
+function optimizedArtworkUrl(track) {
+  const images = Array.isArray(track?.album?.images) ? track.album.images : [];
+  const artwork = images.find((image) => image.width === 300 && image.height === 300 && typeof image.url === "string");
+  return artwork?.url
+    ? `${artworkProxyBase}/api/artwork?url=${encodeURIComponent(artwork.url)}`
+    : "";
+}
+
+async function prewarmArtwork(track) {
+  const url = optimizedArtworkUrl(track);
+  if (!url) return;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (response.ok) await response.arrayBuffer();
+  } catch {
+    // Image prewarming is best effort; the ESP32 can still request it on demand.
   }
 }
 
@@ -206,8 +226,6 @@ async function publishPlayback() {
       mqttClient.publish(mqttTopic, JSON.stringify(emptyPayload), { qos: 0, retain: true });
       return;
     }
-    const images = Array.isArray(data.item.album?.images) ? data.item.album.images : [];
-    const artwork = images.find((image) => image.width === 300 && image.height === 300 && typeof image.url === "string");
     const track = {
       title: data.item.name || "", artist: (data.item.artists || []).map((artist) => artist.name).join(", "),
       album: data.item.album?.name || "", duration_ms: data.item.duration_ms || 0,
@@ -222,7 +240,7 @@ async function publishPlayback() {
     const payload = {
       device: "001", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
       volume: data.device?.volume_percent ?? 0,
-      artwork_url: artwork?.url ? `${artworkProxyBase}/api/artwork?url=${encodeURIComponent(artwork.url)}` : "",
+      artwork_url: optimizedArtworkUrl(data.item),
       lyrics: lyricsCache.get(lyricsKey) || [],
     };
     payload.current_lyric = currentLyric(payload.lyrics, payload.progress_ms);
