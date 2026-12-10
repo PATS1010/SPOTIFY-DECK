@@ -3,14 +3,16 @@ import sharp from "sharp";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const allowedHosts = new Set(["i.scdn.co", "image-cdn-ak.spotifycdn.com"]);
 const maxSourceBytes = 2 * 1024 * 1024;
 const artworkSize = 96;
 
 function isAllowedImageUrl(value: string) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && allowedHosts.has(url.hostname);
+    const host = url.hostname.toLowerCase();
+    const isSpotifyCdn = host === "scdn.co" || host.endsWith(".scdn.co") ||
+      host === "spotifycdn.com" || host.endsWith(".spotifycdn.com");
+    return url.protocol === "https:" && isSpotifyCdn;
   } catch {
     return false;
   }
@@ -29,7 +31,10 @@ async function downloadSpotifyImage(initialUrl: string) {
     }
     if (!response.ok) throw new Error(`Artwork provider returned ${response.status}.`);
     const contentType = response.headers.get("content-type") || "";
-    if (!contentType.toLowerCase().startsWith("image/")) throw new Error("Artwork response was not an image.");
+    const normalizedType = contentType.toLowerCase();
+    if (normalizedType && !normalizedType.startsWith("image/") && normalizedType !== "application/octet-stream") {
+      throw new Error("Artwork response was not an image.");
+    }
     const declaredSize = Number(response.headers.get("content-length"));
     if (declaredSize > maxSourceBytes) throw new Error("Artwork source is too large.");
     const source = Buffer.from(await response.arrayBuffer());

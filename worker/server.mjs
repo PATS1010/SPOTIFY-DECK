@@ -179,7 +179,10 @@ async function prefetchQueuedLyrics(accessTokenValue, currentTrackId) {
 
 function optimizedArtworkUrl(track) {
   const images = Array.isArray(track?.album?.images) ? track.album.images : [];
-  const artwork = images.find((image) => image.width === 300 && image.height === 300 && typeof image.url === "string");
+  const available = images
+    .filter((image) => typeof image?.url === "string")
+    .sort((a, b) => (Number(a.width) || Number.MAX_SAFE_INTEGER) - (Number(b.width) || Number.MAX_SAFE_INTEGER));
+  const artwork = available.find((image) => Number(image.width) >= 96) || available[available.length - 1];
   return artwork?.url
     ? `${artworkProxyBase}/api/artwork?url=${encodeURIComponent(artwork.url)}`
     : "";
