@@ -38,7 +38,7 @@ Create separate users and credentials for browser and ESP32. The browser passwor
 | Client | Allow | Topics |
 | --- | --- | --- |
 | Browser | Subscribe | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
-| Browser | Publish | `spotifydeck/001/control`, `spotifydeck/001/config`, `spotifydeck/001/sync` |
+| Browser | Publish | `spotifydeck/001/control`, `spotifydeck/001/config`, `spotifydeck/001/sync`, `spotifydeck/001/nowplaying` |
 | ESP32 | Subscribe | `spotifydeck/001/control`, `spotifydeck/001/nowplaying`, `spotifydeck/001/config` |
 | ESP32 | Publish | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
 | Background sync worker | Publish / Subscribe | `spotifydeck/001/nowplaying` / `spotifydeck/001/sync` |
@@ -65,14 +65,14 @@ Copy `.env.example` to `.env.local` and fill in:
 Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
 
 - Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
-- The background sync worker is the sole publisher to `spotifydeck/001/nowplaying`; the browser publishes playback controls and mapping changes only. Deploy the worker for ESP32 playback sync.
+- The browser publishes the current track, album art, progress, and loaded lyrics to retained topic `spotifydeck/001/nowplaying` while the dashboard is open. The background worker publishes the same payload while the dashboard is closed; deploy it for continuous ESP32 playback sync.
 - The optional background sync worker polls Spotify every second and publishes retained playback, a cached 96x96 JPEG optimized for the TFT tile, and LRCLIB lyrics. It starts the current-track lookup immediately and prefetches lyrics and image conversions for up to three queued tracks, continues while the dashboard is closed, and honors Spotify's `Retry-After` response when rate limited.
 - ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Supported actions include `previous`, `play_pause`, `next`, `extra`, `volume`, `volume_up`, `volume_down`, `shuffle`, and `repeat`. `extra` toggles the current track in Liked Songs; `volume` carries a numeric volume value instead of requiring a button timestamp.
 - ESP32 potentiometer readings are also published to `spotifydeck/001/buttons` as a numeric 0–100 value, for example `{"device":"001","volume":64}`. The browser also accepts `volume_percent` or `{"device":"001","action":"volume","value":64}`. Values are rounded and clamped before being sent to Spotify. During rapid knob movement, intermediate values are coalesced so the latest setting wins without flooding the Spotify API.
 - ESP32 should periodically publish a status object such as `{"device":"001","online":true,"wifi":true,"timestamp":123456}` to `spotifydeck/001/status`.
 - Browser mapping payload: `{"device":"001","mapping":{"1":"previous","2":"play_pause","3":"next","4":"volume_up"}}`.
 - Playback refresh hint: after a successful dashboard playback command, the browser publishes `{"device":"001","requested_at":1797249600000}` to `spotifydeck/001/sync`. The worker subscribes to this topic and immediately rechecks Spotify; it rate-limits duplicate hints and queues one follow-up if a Spotify read is already in progress.
-- Now-playing payload: `{"device":"001","title":"...","artist":"...","album":"...","playing":true,"progress_ms":45000,"duration_ms":200000,"volume":70,"synced_at":1797249600000,"artwork_url":"https://...","current_lyric":"current timed line","lyrics":[{"time_ms":45000,"text":"one lyric line"}]}`.
+- Now-playing payload: `{"device":"001","track_id":"spotify-track-id","title":"...","artist":"...","album":"...","playing":true,"progress_ms":45000,"duration_ms":200000,"volume":70,"synced_at":1797249600000,"artwork_url":"https://...","current_lyric":"current timed line","lyrics":[{"time_ms":45000,"text":"one lyric line"}]}`. Clear the device's displayed lyric buffer when `track_id` changes; the web publisher sends an empty lyric list until the new track's lyrics load.
 
 The worker publishes the latest state as a retained MQTT message and polls Spotify once per second. The dashboard also sends a refresh hint after a successful playback command, so skips and play/pause changes initiated from the site or ESP32 prompt an immediate Spotify read instead of waiting for the next poll. Track changes made in another Spotify app are normally detected within about one second, plus network time. Spotify does not offer playback change push notifications. If Spotify rate limits the app, the worker honors `Retry-After`, so updates may pause for the requested interval. The ESP32 can interpolate its progress display locally between updates using the received `progress_ms` and local receive time.
 

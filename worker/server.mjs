@@ -36,7 +36,7 @@ let spotifyBackoffUntil = 0;
 let refreshRequestedDuringPoll = false;
 let lastSyncHintAt = 0;
 
-const emptyPayload = { device: "001", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, synced_at: 0, artwork_url: "", current_lyric: "", lyrics: [] };
+const emptyPayload = { device: "001", track_id: "", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, synced_at: 0, artwork_url: "", current_lyric: "", lyrics: [] };
 
 function required(name) {
   const value = process.env[name];
@@ -245,7 +245,7 @@ async function publishPlayback() {
     const trackChanged = trackKey !== currentTrackKey;
     currentTrackKey = trackKey;
     const payload = {
-      device: "001", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
+      device: "001", track_id: data.item.id || "", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
       volume: data.device?.volume_percent ?? 0,
       synced_at: Date.now(),
       artwork_url: optimizedArtworkUrl(data.item),
