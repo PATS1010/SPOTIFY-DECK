@@ -4,7 +4,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const maxSourceBytes = 2 * 1024 * 1024;
-const artworkSize = 96;
+const artworkSize = 64;
 
 function isAllowedImageUrl(value: string) {
   try {
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
     const jpeg = await sharp(source, { limitInputPixels: 1_000_000 })
       .rotate()
       .resize(artworkSize, artworkSize, { fit: "cover", position: "centre" })
-      .jpeg({ quality: 20, chromaSubsampling: "4:2:0", mozjpeg: true, progressive: false })
+      .jpeg({ quality: 18, chromaSubsampling: "4:2:0", mozjpeg: true, progressive: false })
       .toBuffer();
 
     return new Response(new Uint8Array(jpeg), {

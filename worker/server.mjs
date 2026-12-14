@@ -188,7 +188,7 @@ function optimizedArtworkUrl(track) {
     .sort((a, b) => (Number(a.width) || Number.MAX_SAFE_INTEGER) - (Number(b.width) || Number.MAX_SAFE_INTEGER));
   const artwork = available.find((image) => Number(image.width) >= 96) || available[available.length - 1];
   return artwork?.url
-    ? `${artworkProxyBase}/api/artwork?url=${encodeURIComponent(artwork.url)}`
+    ? `${artworkProxyBase}/api/artwork?url=${encodeURIComponent(artwork.url)}&v=2`
     : "";
 }
 
