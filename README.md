@@ -37,7 +37,7 @@ Create separate users and credentials for browser and ESP32. The browser passwor
 
 | Client | Allow | Topics |
 | --- | --- | --- |
-| Browser | Subscribe | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
+| Browser | Subscribe | `spotifydeck/001/buttons`, `spotifydeck/001/status`, `spotifydeck/001/nowplaying` |
 | Browser | Publish | `spotifydeck/001/control`, `spotifydeck/001/config`, `spotifydeck/001/sync`, `spotifydeck/001/nowplaying` |
 | ESP32 | Subscribe | `spotifydeck/001/control`, `spotifydeck/001/nowplaying`, `spotifydeck/001/config` |
 | ESP32 | Publish | `spotifydeck/001/buttons`, `spotifydeck/001/status` |
@@ -64,7 +64,7 @@ Copy `.env.example` to `.env.local` and fill in:
 
 Device ID is `001` and topics are defined in `lib/mqtt-topics.ts`.
 
-- Browser subscribes to `spotifydeck/001/buttons` and `spotifydeck/001/status`.
+- Browser subscribes to `spotifydeck/001/buttons`, `spotifydeck/001/status`, and retained `spotifydeck/001/nowplaying` messages so the dashboard restores current playback and lyrics after returning to a hidden tab.
 - The browser publishes the current track, album art, progress, and loaded lyrics to retained topic `spotifydeck/001/nowplaying` while the dashboard is open. The background worker publishes the same payload while the dashboard is closed; deploy it for continuous ESP32 playback sync.
 - The optional background sync worker polls Spotify every second and publishes retained playback, a cached 64x64 JPEG optimized for fast TFT downloads, and LRCLIB lyrics. It starts the current-track lookup immediately and prefetches lyrics and image conversions for up to three queued tracks, continues while the dashboard is closed, and honors Spotify's `Retry-After` response when rate limited.
 - ESP32 publishes button events such as `{"device":"001","action":"play_pause","timestamp":123456,"event_id":"optional-unique-id"}`. Supported actions include `previous`, `play_pause`, `next`, `extra`, `volume`, `volume_up`, `volume_down`, `shuffle`, and `repeat`. `extra` toggles the current track in Liked Songs; `volume` carries a numeric volume value instead of requiring a button timestamp.

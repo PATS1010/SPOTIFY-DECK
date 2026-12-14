@@ -6,7 +6,7 @@ import { topics } from "@/lib/mqtt-topics";
 export type MqttConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
 export type MqttSubscriptionState = "not-started" | "pending" | "subscribed" | "failed";
 
-const inboundTopics = [topics.buttons, topics.status];
+const inboundTopics = [topics.buttons, topics.status, topics.nowplaying];
 
 function safeErrorMessage(error: unknown, username: string, password: string): string {
   let message = error instanceof Error ? error.message : String(error);
