@@ -32,7 +32,7 @@ let currentTrackKey = "";
 let latestPayload = null;
 let spotifyBackoffUntil = 0;
 
-const emptyPayload = { device: "001", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, artwork_url: "", current_lyric: "", lyrics: [] };
+const emptyPayload = { device: "001", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, synced_at: 0, artwork_url: "", current_lyric: "", lyrics: [] };
 
 function required(name) {
   const value = process.env[name];
@@ -210,8 +210,8 @@ async function publishPlayback() {
     });
     if (response.status === 204) {
       currentTrackKey = "";
-      latestPayload = emptyPayload;
-      mqttClient.publish(mqttTopic, JSON.stringify(emptyPayload), { qos: 0, retain: true });
+      latestPayload = { ...emptyPayload, synced_at: Date.now() };
+      mqttClient.publish(mqttTopic, JSON.stringify(latestPayload), { qos: 0, retain: true });
       return;
     }
     if (response.status === 401) { tokens.expiresAt = 0; return; }
@@ -225,8 +225,8 @@ async function publishPlayback() {
     const data = await response.json();
     if (!data.item) {
       currentTrackKey = "";
-      latestPayload = emptyPayload;
-      mqttClient.publish(mqttTopic, JSON.stringify(emptyPayload), { qos: 0, retain: true });
+      latestPayload = { ...emptyPayload, synced_at: Date.now() };
+      mqttClient.publish(mqttTopic, JSON.stringify(latestPayload), { qos: 0, retain: true });
       return;
     }
     const track = {
@@ -243,6 +243,7 @@ async function publishPlayback() {
     const payload = {
       device: "001", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
       volume: data.device?.volume_percent ?? 0,
+      synced_at: Date.now(),
       artwork_url: optimizedArtworkUrl(data.item),
       lyrics: lyricsCache.get(lyricsKey) || [],
     };
@@ -313,7 +314,10 @@ try {
 } catch (error) { console.error("[worker] stored token could not be decrypted; reconnect Spotify:", error.message); }
 
 mqttClient = mqtt.connect(mqttUrl, { username: mqttUsername, password: mqttPassword, clientId: `spotifydeck_worker_${randomBytes(8).toString("hex")}`, clean: true, reconnectPeriod: 3000, connectTimeout: 10000, keepalive: 30 });
-mqttClient.on("connect", () => console.info("[worker] MQTT connected"));
+mqttClient.on("connect", () => {
+  console.info("[worker] MQTT connected");
+  if (tokens) void publishPlayback();
+});
 mqttClient.on("error", (error) => console.error("[worker] MQTT error:", error.message));
 const pollTimer = setInterval(() => void publishPlayback(), 1000);
 server.listen(port, "0.0.0.0", () => console.info(`[worker] listening on ${port}`));
