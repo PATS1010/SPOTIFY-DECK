@@ -3,6 +3,7 @@ import { randomBytes, createHash, timingSafeEqual, createCipheriv, createDeciphe
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import mqtt from "mqtt";
+import { parseSyncedLyrics, plainLyricsLines, rankLyricsCandidates } from "../lib/lyrics-matching.mjs";
 
 const port = Number(process.env.PORT || 3000);
 const clientId = required("SPOTIFY_CLIENT_ID");
@@ -156,38 +157,51 @@ async function lyricsFor(track) {
   const key = query.toString();
   if (lyricsCache.has(key)) return lyricsCache.get(key);
   if (lyricsRequests.has(key)) return lyricsRequests.get(key);
-  const request = (async () => { try {
-    const response = await fetch(`https://lrclib.net/api/get?${query}`, {
-      headers: { "Lrclib-Client": "Spotify Deck Pro/1.0.0 (https://my-esp32-spotify-deck.vercel.app)" },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (response.status === 404) {
-      if (lyricsCache.size >= 100) lyricsCache.delete(lyricsCache.keys().next().value);
-      lyricsCache.set(key, []);
+  const request = (async () => {
+    try {
+      const headers = { "Lrclib-Client": "Spotify Deck Pro/1.0.0 (https://my-esp32-spotify-deck.vercel.app)" };
+      const response = await fetch(`https://lrclib.net/api/get?${query}`, {
+        headers,
+        signal: AbortSignal.timeout(8000),
+      });
+      let exactRecord = null;
+      if (response.ok) exactRecord = await response.json();
+      else if (response.status !== 404) return [];
+
+      if (exactRecord?.instrumental) return [];
+      const exactSynced = exactRecord?.syncedLyrics ? parseSyncedLyrics(exactRecord.syncedLyrics) : [];
+      if (exactSynced.length) return exactSynced;
+      const plainFallback = plainLyricsLines(exactRecord?.plainLyrics);
+
+      const searchParams = new URLSearchParams({ track_name: track.title, artist_name: track.artist });
+      let searchResponse;
+      try {
+        searchResponse = await fetch(`https://lrclib.net/api/search?${searchParams}`, {
+          headers,
+          signal: AbortSignal.timeout(8000),
+        });
+      } catch {
+        return plainFallback;
+      }
+      if (!searchResponse.ok) return plainFallback;
+
+      const records = await searchResponse.json();
+      const candidates = rankLyricsCandidates(records, track.title, track.artist, track.album, track.duration_ms);
+      for (const candidate of candidates) {
+        if (!candidate.syncedLyrics) continue;
+        const synced = parseSyncedLyrics(candidate.syncedLyrics);
+        if (synced.length) return synced;
+      }
+      const plainCandidate = candidates.find((candidate) => candidate.plainLyrics);
+      return plainFallback.length ? plainFallback : plainLyricsLines(plainCandidate?.plainLyrics);
+    } catch {
       return [];
     }
-    if (!response.ok) return [];
-    const record = await response.json();
-    const result = [];
-    if (record.instrumental) {
-      if (lyricsCache.size >= 100) lyricsCache.delete(lyricsCache.keys().next().value);
-      lyricsCache.set(key, result);
-      return result;
-    }
-    if (record.syncedLyrics) {
-      for (const raw of record.syncedLyrics.split(/\r?\n/)) {
-        const matches = [...raw.matchAll(/\[(\d{2}):(\d{2})(?:\.(\d{1,3}))?\]/g)];
-        const text = raw.replace(/(?:\[\d{2}:\d{2}(?:\.\d{1,3})?\])+/, "").trim();
-        if (!text) continue;
-        for (const match of matches) result.push({ time_ms: Number(match[1]) * 60000 + Number(match[2]) * 1000 + Number((match[3] || "").padEnd(3, "0") || 0), text });
-      }
-      result.sort((a, b) => a.time_ms - b.time_ms);
-    }
-    if (!result.length) for (const text of (record.plainLyrics || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) result.push({ time_ms: 0, text });
+  })().then((result) => {
     if (lyricsCache.size >= 100) lyricsCache.delete(lyricsCache.keys().next().value);
     lyricsCache.set(key, result);
     return result;
-  } catch { return []; } })().finally(() => lyricsRequests.delete(key));
+  }).finally(() => lyricsRequests.delete(key));
   lyricsRequests.set(key, request);
   return request;
 }

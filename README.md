@@ -58,7 +58,7 @@ Copy `.env.example` to `.env.local` and fill in:
 | `MQTT_PASSWORD` | Server-only; not read by this browser MQTT client |
 | `LYRICS_PROVIDER_API_KEY` | Not used; lyrics use the public LRCLIB API |
 
-`NEXT_PUBLIC_*` values are shipped to the browser. `MQTT_PASSWORD` is not available in browser code, and this client does not read it. A direct browser-to-EMQX connection requires a browser-visible password, so `NEXT_PUBLIC_MQTT_PASSWORD` must belong to a dedicated account restricted by broker ACLs. For stronger credential secrecy, replace direct browser MQTT with an authenticated server-side MQTT gateway; do not expose an administrator password. Spotify's Web API does not provide synchronized lyrics, so the dashboard requests lyrics from LRCLIB using the current track title, artist, album, and duration. Lyrics coverage depends on that external catalog.
+`NEXT_PUBLIC_*` values are shipped to the browser. `MQTT_PASSWORD` is not available in browser code, and this client does not read it. A direct browser-to-EMQX connection requires a browser-visible password, so `NEXT_PUBLIC_MQTT_PASSWORD` must belong to a dedicated account restricted by broker ACLs. For stronger credential secrecy, replace direct browser MQTT with an authenticated server-side MQTT gateway; do not expose an administrator password. Spotify's Web API does not provide synchronized lyrics. The dashboard and worker first request an exact LRCLIB match, then search LRCLIB for a matching timed version when the exact record only has plain lyrics. Search candidates must match the artist/title and be within three seconds of the Spotify duration. If no timed version exists, the dashboard labels the text as unsynced; it cannot reliably highlight plain lyrics against playback.
 
 ## MQTT protocol
 
