@@ -20,6 +20,7 @@ if (!/^(wss|mqtts):$/.test(new URL(mqttUrl).protocol)) throw new Error("MQTT_URL
 
 const tokenPath = process.env.TOKEN_FILE || "/var/data/spotify-token.enc";
 const mqttTopic = "spotifydeck/001/nowplaying";
+const playbackPollMs = 500;
 const scopes = "user-read-playback-state user-read-currently-playing";
 const authStates = new Map();
 const authAttempts = new Map();
@@ -319,6 +320,6 @@ mqttClient.on("connect", () => {
   if (tokens) void publishPlayback();
 });
 mqttClient.on("error", (error) => console.error("[worker] MQTT error:", error.message));
-const pollTimer = setInterval(() => void publishPlayback(), 1000);
+const pollTimer = setInterval(() => void publishPlayback(), playbackPollMs);
 server.listen(port, "0.0.0.0", () => console.info(`[worker] listening on ${port}`));
 process.on("SIGTERM", () => { clearInterval(pollTimer); mqttClient.end(true); server.close(() => process.exit(0)); });
