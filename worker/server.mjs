@@ -20,7 +20,8 @@ if (!/^(wss|mqtts):$/.test(new URL(mqttUrl).protocol)) throw new Error("MQTT_URL
 
 const tokenPath = process.env.TOKEN_FILE || "/var/data/spotify-token.enc";
 const mqttTopic = "spotifydeck/001/nowplaying";
-const playbackPollMs = 500;
+const syncTopic = "spotifydeck/001/sync";
+const playbackPollMs = 1000;
 const scopes = "user-read-playback-state user-read-currently-playing";
 const authStates = new Map();
 const authAttempts = new Map();
@@ -32,6 +33,8 @@ let mqttClient = null;
 let currentTrackKey = "";
 let latestPayload = null;
 let spotifyBackoffUntil = 0;
+let refreshRequestedDuringPoll = false;
+let lastSyncHintAt = 0;
 
 const emptyPayload = { device: "001", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, synced_at: 0, artwork_url: "", current_lyric: "", lyrics: [] };
 
@@ -260,7 +263,21 @@ async function publishPlayback() {
     });
   } catch (error) {
     console.error("[worker] playback sync failed:", error.message);
-  } finally { spotifyRequestInFlight = false; }
+  } finally {
+    spotifyRequestInFlight = false;
+    if (refreshRequestedDuringPoll) {
+      refreshRequestedDuringPoll = false;
+      setTimeout(() => void publishPlayback(), 100);
+    }
+  }
+}
+
+function requestPlaybackRefresh() {
+  if (spotifyRequestInFlight) {
+    refreshRequestedDuringPoll = true;
+    return;
+  }
+  setTimeout(() => void publishPlayback(), 100);
 }
 
 const server = createServer(async (req, res) => {
@@ -317,7 +334,24 @@ try {
 mqttClient = mqtt.connect(mqttUrl, { username: mqttUsername, password: mqttPassword, clientId: `spotifydeck_worker_${randomBytes(8).toString("hex")}`, clean: true, reconnectPeriod: 3000, connectTimeout: 10000, keepalive: 30 });
 mqttClient.on("connect", () => {
   console.info("[worker] MQTT connected");
+  mqttClient.subscribe(syncTopic, { qos: 0 }, (error) => {
+    if (error) console.error("[worker] sync topic subscription failed:", error.message);
+    else console.info("[worker] listening for playback refresh hints");
+  });
   if (tokens) void publishPlayback();
+});
+mqttClient.on("message", (topic, payload) => {
+  if (topic !== syncTopic || payload.length > 512) return;
+  try {
+    const message = JSON.parse(payload.toString());
+    if (message.device !== "001") return;
+    const now = Date.now();
+    if (now - lastSyncHintAt < 250) return;
+    lastSyncHintAt = now;
+    requestPlaybackRefresh();
+  } catch {
+    // Ignore malformed refresh hints.
+  }
 });
 mqttClient.on("error", (error) => console.error("[worker] MQTT error:", error.message));
 const pollTimer = setInterval(() => void publishPlayback(), playbackPollMs);
