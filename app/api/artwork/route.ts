@@ -66,7 +66,8 @@ export async function GET(request: Request) {
         "X-Content-Type-Options": "nosniff",
       },
     });
-  } catch {
+  } catch (error) {
+    console.warn("[artwork] conversion failed", error instanceof Error ? error.message : "Unknown error");
     return new Response("Artwork could not be processed.", { status: 502 });
   }
 }
