@@ -35,6 +35,12 @@ let latestPayload = null;
 let spotifyBackoffUntil = 0;
 let refreshRequestedDuringPoll = false;
 let lastSyncHintAt = 0;
+let forceNextPollPublish = false;
+let resetProgressOnNextPoll = false;
+let lastProgressSample = null;
+let lastPublishSignature = "";
+let lastPublishedProgress = 0;
+let lastPublishedAt = 0;
 
 const emptyPayload = { device: "001", source: "worker", track_id: "", title: "", artist: "", album: "", playing: false, progress_ms: 0, duration_ms: 0, volume: 0, synced_at: 0, artwork_url: "", current_lyric: "", lyrics: [] };
 
@@ -88,6 +94,37 @@ function currentLyric(lines, progressMs) {
     else high = mid - 1;
   }
   return active >= 0 ? lines[active].text : "";
+}
+
+function stabilizeProgress(trackKey, positionMs, playing, now, reset = false) {
+  if (reset) lastProgressSample = null;
+  const previous = lastProgressSample;
+  if (previous?.trackKey === trackKey && previous.playing && playing) {
+    const elapsed = Math.max(0, Math.min(now - previous.at, 5000));
+    const expected = previous.positionMs + elapsed;
+    // Spotify playback reads can briefly report an older progress value. Ignore
+    // small backwards corrections so the active lyric cannot bounce to a prior line.
+    if (positionMs < expected && expected - positionMs <= 2500) {
+      positionMs = Math.max(positionMs, previous.positionMs);
+    }
+  }
+  lastProgressSample = { trackKey, positionMs, playing, at: now };
+  return positionMs;
+}
+
+function publishNowPlaying(payload, force = false) {
+  if (!mqttClient?.connected) return false;
+  const now = Date.now();
+  const { progress_ms: _progress, synced_at: _syncedAt, ...stableState } = payload;
+  const signature = JSON.stringify(stableState);
+  const progressChanged = Math.abs(payload.progress_ms - lastPublishedProgress) >= 5000;
+  const heartbeatDue = now - lastPublishedAt >= 5000;
+  if (!force && signature === lastPublishSignature && !progressChanged && !heartbeatDue) return false;
+  mqttClient.publish(mqttTopic, JSON.stringify(payload), { qos: 0, retain: true });
+  lastPublishSignature = signature;
+  lastPublishedProgress = payload.progress_ms;
+  lastPublishedAt = now;
+  return true;
 }
 
 async function exchangeToken(body) {
@@ -205,6 +242,10 @@ async function prewarmArtwork(track) {
 
 async function publishPlayback() {
   if (!tokens || !mqttClient?.connected || spotifyRequestInFlight || Date.now() < spotifyBackoffUntil) return;
+  const forcePublish = forceNextPollPublish;
+  forceNextPollPublish = false;
+  const resetProgress = resetProgressOnNextPoll;
+  resetProgressOnNextPoll = false;
   spotifyRequestInFlight = true;
   try {
     const token = await accessToken();
@@ -214,8 +255,9 @@ async function publishPlayback() {
     });
     if (response.status === 204) {
       currentTrackKey = "";
+      lastProgressSample = null;
       latestPayload = { ...emptyPayload, synced_at: Date.now() };
-      mqttClient.publish(mqttTopic, JSON.stringify(latestPayload), { qos: 0, retain: true });
+      publishNowPlaying(latestPayload, forcePublish);
       return;
     }
     if (response.status === 401) { tokens.expiresAt = 0; return; }
@@ -229,8 +271,9 @@ async function publishPlayback() {
     const data = await response.json();
     if (!data.item) {
       currentTrackKey = "";
+      lastProgressSample = null;
       latestPayload = { ...emptyPayload, synced_at: Date.now() };
-      mqttClient.publish(mqttTopic, JSON.stringify(latestPayload), { qos: 0, retain: true });
+      publishNowPlaying(latestPayload, forcePublish);
       return;
     }
     const track = {
@@ -244,22 +287,24 @@ async function publishPlayback() {
     const lyricsKey = lyricsParams.toString();
     const trackChanged = trackKey !== currentTrackKey;
     currentTrackKey = trackKey;
+    const syncedAt = Date.now();
+    const progressMs = stabilizeProgress(trackKey, data.progress_ms || 0, Boolean(data.is_playing), syncedAt, resetProgress);
     const payload = {
-      device: "001", source: "worker", track_id: data.item.id || "", ...track, playing: Boolean(data.is_playing), progress_ms: data.progress_ms || 0,
+      device: "001", source: "worker", track_id: data.item.id || "", ...track, playing: Boolean(data.is_playing), progress_ms: progressMs,
       volume: data.device?.volume_percent ?? 0,
-      synced_at: Date.now(),
+      synced_at: syncedAt,
       artwork_url: optimizedArtworkUrl(data.item),
       lyrics: lyricsCache.get(lyricsKey) || [],
     };
     payload.current_lyric = currentLyric(payload.lyrics, payload.progress_ms);
     latestPayload = payload;
-    mqttClient.publish(mqttTopic, JSON.stringify(payload), { qos: 0, retain: true });
+    publishNowPlaying(payload, forcePublish);
     if (trackChanged) void prefetchQueuedLyrics(token, data.item.id);
     if (!lyricsCache.has(lyricsKey)) void lyricsFor(track).then((lyrics) => {
       if (currentTrackKey !== trackKey || !latestPayload) return;
       latestPayload = { ...latestPayload, lyrics };
       latestPayload.current_lyric = currentLyric(lyrics, latestPayload.progress_ms);
-      mqttClient.publish(mqttTopic, JSON.stringify(latestPayload), { qos: 0, retain: true });
+      publishNowPlaying(latestPayload, true);
     });
   } catch (error) {
     console.error("[worker] playback sync failed:", error.message);
@@ -273,6 +318,7 @@ async function publishPlayback() {
 }
 
 function requestPlaybackRefresh() {
+  forceNextPollPublish = true;
   if (spotifyRequestInFlight) {
     refreshRequestedDuringPoll = true;
     return;
@@ -348,6 +394,7 @@ mqttClient.on("message", (topic, payload) => {
     const now = Date.now();
     if (now - lastSyncHintAt < 250) return;
     lastSyncHintAt = now;
+    resetProgressOnNextPoll = true;
     requestPlaybackRefresh();
   } catch {
     // Ignore malformed refresh hints.
